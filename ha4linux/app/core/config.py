@@ -169,6 +169,12 @@ class Settings:
     system_updates_check_interval_sec: int
     system_updates_command_timeout_sec: int
     system_updates_max_packages: int
+    sensors_tools: bool
+    actuator_tools: bool
+    tools_cache_sec: int
+    tools_allowed_actions: list[str]
+    tools_logs_max_lines: int
+    tools_logs_max_bytes: int
 
     def __init__(self) -> None:
         self.config_file = _discover_config_file()
@@ -726,6 +732,74 @@ class Settings:
             25,
             minimum=1,
             maximum=200,
+        )
+        # Tools (services described by a herramienta.yaml manifest). The root helper
+        # reads the allowlist and limits again from the JSON file, so environment
+        # variables can only narrow what the agent offers, never widen it.
+        self.sensors_tools = _as_bool(
+            _resolve_value(
+                config,
+                "HA4LINUX_SENSORS_TOOLS",
+                False,
+                ("modules", "tools", "enabled"),
+                ("sensors_tools",),
+            ),
+            False,
+        )
+        self.actuator_tools = _as_bool(
+            _resolve_value(
+                config,
+                "HA4LINUX_ACTUATOR_TOOLS",
+                False,
+                ("actuators", "tools", "enabled"),
+                ("actuator_tools",),
+            ),
+            False,
+        )
+        self.tools_cache_sec = _as_int(
+            _resolve_value(
+                config,
+                "HA4LINUX_TOOLS_CACHE_SEC",
+                60,
+                ("modules", "tools", "cache_sec"),
+                ("tools_cache_sec",),
+            ),
+            60,
+            minimum=5,
+            maximum=3600,
+        )
+        self.tools_allowed_actions = _as_csv(
+            _resolve_value(
+                config,
+                "HA4LINUX_TOOLS_ALLOWED_ACTIONS",
+                ["run", "simulate", "enable_schedule", "disable_schedule", "logs"],
+                ("actuators", "tools", "allowed_actions"),
+                ("tools_allowed_actions",),
+            )
+        )
+        self.tools_logs_max_lines = _as_int(
+            _resolve_value(
+                config,
+                "HA4LINUX_TOOLS_LOGS_MAX_LINES",
+                200,
+                ("actuators", "tools", "logs_max_lines"),
+                ("tools_logs_max_lines",),
+            ),
+            200,
+            minimum=1,
+            maximum=2000,
+        )
+        self.tools_logs_max_bytes = _as_int(
+            _resolve_value(
+                config,
+                "HA4LINUX_TOOLS_LOGS_MAX_BYTES",
+                65536,
+                ("actuators", "tools", "logs_max_bytes"),
+                ("tools_logs_max_bytes",),
+            ),
+            65536,
+            minimum=1024,
+            maximum=1048576,
         )
 
         raw_users = _resolve_value(

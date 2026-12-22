@@ -4,7 +4,9 @@ Add-on modular para Home Assistant orientado a monitorizacion y control operativ
 
 ## Estado actual
 
-Version funcional `0.5.18` con:
+Version funcional `0.5.19` con:
+
+Changelog 0.5.19: herramientas (servicios descritos por un manifiesto `herramienta.yaml`). Sensor `tools` con sus tareas, ultimo estado y programacion, y actuador `tool_manager` para lanzar una tarea, simularla, activar o desactivar su temporizador y leer sus registros, a traves de un helper root con lista de herramientas permitidas. Desactivado por defecto; Home Assistant no cambia. Auditoria de las acciones de los actuadores en el registro del servicio. Contrato en `docs/TOOLS.md`.
 
 Changelog 0.5.18: progreso de actualizacion remota en Home Assistant hasta confirmar la version; instalacion de requisitos con `python -m pip` y sustitucion segura de venvs rotos; copia y restauracion ampliadas del worker. El worker de aplicacion ya instalado ejecuta el salto a 0.5.18, por lo que la nueva restauracion protege desde la siguiente actualizacion.
 
@@ -19,6 +21,7 @@ La version 0.5.16 del agente se omite para alinear la numeracion con la integrac
 - Actuador modular de politicas de apps: `app_policy` (`status`, `allow`, `block`, `enforce`, `reload`).
 - Actuador de mensajeria: `message_dispatcher` (`send`) con rutas configurables `broadcast` y `x11`.
 - Agente grafico opcional de bandeja (`ha4linux-tray`) para estado local y mensajes en sesiones KDE/LXDE compatibles.
+- Herramientas (opcional y desactivado por defecto): sensor `tools` y actuador `tool_manager` (`status`, `run`, `simulate`, `enable_schedule`, `disable_schedule`, `logs`). Ver `docs/TOOLS.md`.
 - Actuador de VirtualBox: `virtualbox_manager` (`status`, `start`, `acpi_shutdown`, `savestate`, con acciones peligrosas opt-in).
 - Robustez de VirtualBox: cache de estado, backoff exponencial y circuit breaker para evitar que un `VBoxManage` degradado arrastre el poll de HA.
 - Gestion remota de actualizaciones (opcional y desactivada por defecto): `/v1/update/*`.
@@ -150,6 +153,7 @@ template:
 - `POST /v1/actuators/virtualbox_manager/savestate`
 - `POST /v1/actuators/virtualbox_manager/poweroff`
 - `POST /v1/actuators/virtualbox_manager/reset`
+- `POST /v1/actuators/tool_manager/{status,run,simulate,enable_schedule,disable_schedule,logs}` (ver `docs/TOOLS.md`)
 
 `GET /v1/version` expone metadatos de version y rango de compatibilidad de la integracion HA:
 
@@ -258,6 +262,16 @@ Defaults:ha4linux !requiretty
 Para `action_on_block=disable_exec`, el instalador cliente incluye tambien `chmod` limitado al alias `HA4LINUX_APPS`.
 El servicio gestionado permite escritura en `/usr/bin`, `/usr/local/bin` y `/usr/lib` para que `ProtectSystem=full` no bloquee el cambio de permisos.
 Si una politica apunta a binarios fuera de esas rutas, anade un drop-in systemd especifico con `ReadWritePaths=<directorio-del-binario>`.
+
+### Herramientas
+
+```sudoers
+Cmnd_Alias HA4LINUX_TOOLS = /opt/ha4linux/ha4linux-tools-root.py *
+ha4linux ALL=(root) NOPASSWD: HA4LINUX_TOOLS
+```
+
+El helper solo acepta un verbo y nombres validados, y aplica la politica de `/etc/ha4linux/config.json`
+(herramientas permitidas y acciones). Detalle en `docs/TOOLS.md`.
 
 ### Mensajeria X11
 

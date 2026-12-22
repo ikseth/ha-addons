@@ -6,9 +6,11 @@ from app.actuators.app_policy import AppPolicyActuator
 from app.actuators.base import Actuator
 from app.actuators.message_dispatcher import MessageDispatcherActuator
 from app.actuators.session_manager import SessionManagerActuator
+from app.actuators.tool_manager import ToolManagerActuator
 from app.actuators.virtualbox_manager import VirtualBoxManagerActuator
 from app.core.app_policy_manager import AppPolicyManager
 from app.core.config import Settings
+from app.core.tools import ToolsClient, ToolsHelperUnavailable
 from app.core.virtualbox import VirtualBoxClient
 from app.sensors.app_policies import AppPoliciesSensor
 from app.sensors.base import Sensor
@@ -19,6 +21,7 @@ from app.sensors.network import NetworkSensor
 from app.sensors.raid_mdstat import RaidMdstatSensor
 from app.sensors.services import ServicesSensor
 from app.sensors.system_info import SystemInfoSensor
+from app.sensors.tools import ToolsSensor
 from app.sensors.virtualbox import VirtualBoxSensor
 
 LOGGER = logging.getLogger(__name__)
@@ -125,8 +128,32 @@ class ModuleRegistry:
                         MessageDispatcherActuator.id,
                     )
 
+        self._load_tools()
+
         if self.settings.readonly_mode:
             LOGGER.info("Readonly mode enabled: actuator modules are disabled")
+
+    def _load_tools(self) -> None:
+        actuator_enabled = self.settings.actuator_tools and not self.settings.readonly_mode
+        if not (self.settings.sensors_tools or actuator_enabled):
+            return
+        try:
+            client = ToolsClient(cache_sec=self.settings.tools_cache_sec)
+        except ToolsHelperUnavailable as exc:
+            LOGGER.info("Skipping tools modules: %s", exc)
+            return
+        if self.settings.sensors_tools:
+            self.sensors[ToolsSensor.id] = ToolsSensor(client)
+        if actuator_enabled:
+            try:
+                self.actuators[ToolManagerActuator.id] = ToolManagerActuator(
+                    client=client,
+                    allowed_actions=self.settings.tools_allowed_actions,
+                    logs_max_lines=self.settings.tools_logs_max_lines,
+                    logs_max_bytes=self.settings.tools_logs_max_bytes,
+                )
+            except ValueError as exc:
+                LOGGER.info("Skipping actuator '%s': %s", ToolManagerActuator.id, exc)
 
     def _build_virtualbox_client(self) -> Optional[VirtualBoxClient]:
         if not self.settings.virtualbox_user:

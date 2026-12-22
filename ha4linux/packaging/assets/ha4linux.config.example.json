@@ -94,6 +94,14 @@
     },
     "app_policies": {
       "enabled": true
+    },
+    "tools": {
+      "enabled": false,
+      "allowed": [],
+      "search_paths": [
+        "/srv/docker/stacks"
+      ],
+      "cache_sec": 60
     }
   },
   "actuators": {
@@ -120,6 +128,18 @@
       "allowed_vms": [],
       "start_type": "headless",
       "switch_turn_off_action": "acpi_shutdown"
+    },
+    "tools": {
+      "enabled": false,
+      "allowed_actions": [
+        "run",
+        "simulate",
+        "enable_schedule",
+        "disable_schedule",
+        "logs"
+      ],
+      "logs_max_lines": 200,
+      "logs_max_bytes": 65536
     }
   },
   "app_policies": {

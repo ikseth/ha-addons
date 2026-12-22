@@ -36,12 +36,14 @@
 - `virtualbox`: estado de VMs de VirtualBox para un usuario configurado.
 - `services`: estado de servicios `systemd` de una watchlist configurable.
 - `app_policies`: estado de politicas por aplicacion (running/violating/allowed).
+- `tools`: herramientas permitidas (manifiesto `herramienta.yaml`), sus tareas, ultimo estado y programacion; cache refrescada en segundo plano.
 
 ### Actuadores
 
 - `session_manager`: `status`, `activate`, `terminate` sobre sesiones graficas (`x11`/`wayland`).
 - `app_policy`: `status`, `allow`, `block`, `enforce`, `reload` para control generico de apps.
 - `message_dispatcher`: `send` para mensajeria remota por `broadcast` y/o `x11`.
+- `tool_manager`: `status`, `run`, `simulate`, `enable_schedule`, `disable_schedule`, `logs` sobre las tareas de las herramientas permitidas (ver `TOOLS.md`).
 - `virtualbox_manager`: acciones por VM (`start`, `acpi_shutdown`, `savestate`; `poweroff/reset` solo si se habilitan).
 
 ## Politicas de aplicaciones
@@ -63,6 +65,8 @@ Fuente declarativa en fichero JSON (`HA4LINUX_APP_POLICY_FILE`), con estructura:
 - Allowlist opcional de usuarios de sesion (`allowed_session_users`).
 - Entrega `x11` encapsulada en un helper root local para inspeccionar sesion y ejecutar `notify-send`/`xmessage` con el usuario grafico correcto.
 - Allowlist opcional de VMs y acciones para VirtualBox (`actuators.virtualbox.*`).
+- Herramientas solo a traves de un helper root que aplica la politica de `config.json` (herramientas permitidas, acciones) y toma las unidades del manifiesto, nunca del llamador.
+- Auditoria: cada accion de actuador queda en el registro del servicio (`ha4linux.audit`) con cliente, accion y resultado.
 
 ## Configuracion
 
