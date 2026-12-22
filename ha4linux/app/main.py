@@ -1,4 +1,6 @@
+import logging
 import os
+import sys
 from typing import Any, Optional
 
 import uvicorn
@@ -17,7 +19,7 @@ settings = Settings()
 registry = ModuleRegistry(settings=settings)
 registry.load()
 
-API_VERSION = "0.5.18"
+API_VERSION = "0.5.19"
 API_SCHEMA_VERSION = "1.0"
 API_MIN_INTEGRATION_VERSION = "0.3.0"
 API_MAX_INTEGRATION_VERSION = "0.6.x"
@@ -37,6 +39,36 @@ update_manager = UpdateManager(
 )
 
 app = FastAPI(title="HA4Linux", version=API_VERSION)
+
+AUDIT_LOGGER = logging.getLogger("ha4linux.audit")
+if not AUDIT_LOGGER.handlers:
+    _audit_handler = logging.StreamHandler(sys.stderr)
+    _audit_handler.setFormatter(logging.Formatter("%(name)s %(message)s"))
+    AUDIT_LOGGER.addHandler(_audit_handler)
+    AUDIT_LOGGER.setLevel(logging.INFO)
+    AUDIT_LOGGER.propagate = False
+
+
+def audit_actuator_action(
+    client_host: Optional[str],
+    actuator_id: str,
+    action: str,
+    params: dict[str, Any],
+    result: dict[str, Any],
+) -> None:
+    """Log who ran which action and the outcome; never the free-form parameters."""
+    target = ""
+    if actuator_id == "tool_manager":
+        target = f" tool={params.get('tool')!r} task={params.get('task')!r}"
+    AUDIT_LOGGER.info(
+        "actuator=%s action=%s client=%s%s ok=%s code=%s",
+        actuator_id,
+        action,
+        client_host or "-",
+        target,
+        bool(result.get("ok")),
+        result.get("code") or "-",
+    )
 
 
 def require_auth(
@@ -159,14 +191,24 @@ def tray_messages(_: None = Depends(require_local_request)) -> dict[str, Any]:
 def actuator_action(
     actuator_id: str,
     action: str,
+    request: Request,
     payload: Optional[dict[str, Any]] = None,
     _: None = Depends(require_auth),
 ) -> dict[str, Any]:
-    return registry.execute_actuator(
+    params = payload or {}
+    result = registry.execute_actuator(
         actuator_id=actuator_id,
         action=action,
-        params=payload or {},
+        params=params,
     )
+    audit_actuator_action(
+        request.client.host if request.client else None,
+        actuator_id,
+        action,
+        params,
+        result,
+    )
+    return result
 
 
 if __name__ == "__main__":

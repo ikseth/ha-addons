@@ -21,6 +21,7 @@ UPDATE_APPLY_WORKER_SRC="${HA4LINUX_ROOT}/packaging/assets/ha4linux-update-apply
 UPDATE_ROLLBACK_WORKER_SRC="${HA4LINUX_ROOT}/packaging/assets/ha4linux-update-rollback-worker.py"
 VENV_HELPER_SRC="${HA4LINUX_ROOT}/packaging/assets/ha4linux-venv.py"
 MESSAGE_ROOT_SRC="${HA4LINUX_ROOT}/packaging/assets/ha4linux-message-root.py"
+TOOLS_ROOT_SRC="${HA4LINUX_ROOT}/packaging/assets/ha4linux-tools-root.py"
 
 INSTALL_DIR="/opt/ha4linux"
 TRAY_DIR="${INSTALL_DIR}/tray"
@@ -44,6 +45,7 @@ UPDATE_APPLY_WORKER_TARGET="${UPDATE_DIR}/ha4linux-update-apply-worker.py"
 UPDATE_ROLLBACK_WORKER_TARGET="${UPDATE_DIR}/ha4linux-update-rollback-worker.py"
 VENV_HELPER_TARGET="${UPDATE_DIR}/ha4linux-venv.py"
 MESSAGE_ROOT_TARGET="${INSTALL_DIR}/ha4linux-message-root.py"
+TOOLS_ROOT_TARGET="${INSTALL_DIR}/ha4linux-tools-root.py"
 ICON_TARGET="${INSTALL_DIR}/ha4linux-icon.png"
 TRAY_DESKTOP_TARGET="${AUTOSTART_DIR}/ha4linux-tray.desktop"
 LOG_DIR="/var/log/ha4linux"
@@ -211,9 +213,14 @@ lines.append(
     "Cmnd_Alias HA4LINUX_UPDATE = /opt/ha4linux/update/ha4linux-update-apply-root.py, /opt/ha4linux/update/ha4linux-update-rollback-root.py"
 )
 lines.append("Cmnd_Alias HA4LINUX_MESSAGE = /opt/ha4linux/ha4linux-message-root.py")
+# The tools helper takes only a verb and validated names; it reads its policy
+# (enabled flags, allowed tools) from the root-owned config.json and refuses
+# everything while the tools module is disabled.
+lines.append("Cmnd_Alias HA4LINUX_TOOLS = /opt/ha4linux/ha4linux-tools-root.py *")
 lines.append("ha4linux ALL=(root) NOPASSWD: HA4LINUX_SESSION, HA4LINUX_APPS")
 lines.append("ha4linux ALL=(root) NOPASSWD: HA4LINUX_UPDATE")
 lines.append("ha4linux ALL=(root) NOPASSWD: HA4LINUX_MESSAGE")
+lines.append("ha4linux ALL=(root) NOPASSWD: HA4LINUX_TOOLS")
 
 if virtualbox_enabled:
     lines.append("ha4linux ALL=(ALL) NOPASSWD: HA4LINUX_VBOX")
@@ -544,18 +551,21 @@ install_deps() {
     apt-get update
     apt-get install -y python3 python3-venv python3-pip sudo openssl ca-certificates
     apt-get install -y python3-pyqt5 || log "Optional tray dependency python3-pyqt5 could not be installed"
+    apt-get install -y python3-yaml || log "Optional tools dependency python3-yaml could not be installed"
     return
   fi
 
   if command -v dnf >/dev/null 2>&1; then
     dnf install -y python3 python3-pip sudo openssl ca-certificates
     dnf install -y python3-qt5 || log "Optional tray dependency python3-qt5 could not be installed"
+    dnf install -y python3-pyyaml || log "Optional tools dependency python3-pyyaml could not be installed"
     return
   fi
 
   if command -v yum >/dev/null 2>&1; then
     yum install -y python3 python3-pip sudo openssl ca-certificates
     yum install -y python3-qt5 || log "Optional tray dependency python3-qt5 could not be installed"
+    yum install -y python3-pyyaml || log "Optional tools dependency python3-pyyaml could not be installed"
     return
   fi
 
@@ -563,12 +573,14 @@ install_deps() {
     zypper --non-interactive refresh
     zypper --non-interactive install python3 python3-pip sudo openssl ca-certificates
     zypper --non-interactive install python3-qt5 || log "Optional tray dependency python3-qt5 could not be installed"
+    zypper --non-interactive install python3-PyYAML || log "Optional tools dependency python3-PyYAML could not be installed"
     return
   fi
 
   if command -v pacman >/dev/null 2>&1; then
     pacman -Sy --noconfirm python python-pip sudo openssl ca-certificates
     pacman -S --noconfirm python-pyqt5 || log "Optional tray dependency python-pyqt5 could not be installed"
+    pacman -S --noconfirm python-yaml || log "Optional tools dependency python-yaml could not be installed"
     return
   fi
 
@@ -605,6 +617,7 @@ install_files() {
   [[ -f "${UPDATE_ROLLBACK_WORKER_SRC}" ]] || fail "update rollback worker not found"
   [[ -f "${VENV_HELPER_SRC}" ]] || fail "venv helper not found"
   [[ -f "${MESSAGE_ROOT_SRC}" ]] || fail "message root helper not found"
+  [[ -f "${TOOLS_ROOT_SRC}" ]] || fail "tools root helper not found"
 
   mkdir -p "${INSTALL_DIR}" "${TRAY_DIR}" "${UPDATE_DIR}" "${ETC_DIR}" "${CERT_DIR}" "${POLICY_DIR}" "${LOG_DIR}" "${DATA_DIR}" "${AUTOSTART_DIR}"
   chown root:ha4linux "${POLICY_DIR}"
@@ -626,6 +639,7 @@ install_files() {
   install -m 755 "${UPDATE_ROLLBACK_WORKER_SRC}" "${UPDATE_ROLLBACK_WORKER_TARGET}"
   install -m 755 "${VENV_HELPER_SRC}" "${VENV_HELPER_TARGET}"
   install -m 755 "${MESSAGE_ROOT_SRC}" "${MESSAGE_ROOT_TARGET}"
+  install -m 755 "${TOOLS_ROOT_SRC}" "${TOOLS_ROOT_TARGET}"
 
   chmod 755 "${TRAY_DIR}/ha4linux-tray"
   chown -R root:root "${INSTALL_DIR}"

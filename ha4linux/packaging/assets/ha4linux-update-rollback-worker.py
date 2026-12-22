@@ -18,7 +18,8 @@ LAST_BACKUP_FILE = DATA_DIR / 'last-update-backup.json'
 BACKUP_PATHS = (
     Path('/opt/ha4linux/app'), Path('/opt/ha4linux/tray'),
     Path('/opt/ha4linux/requirements.txt'), Path('/opt/ha4linux/update'),
-    Path('/opt/ha4linux/ha4linux-message-root.py'), Path('/opt/ha4linux/ha4linux-icon.png'),
+    Path('/opt/ha4linux/ha4linux-message-root.py'), Path('/opt/ha4linux/ha4linux-tools-root.py'),
+    Path('/opt/ha4linux/ha4linux-icon.png'),
     Path('/etc/ha4linux'), Path('/etc/xdg/autostart/ha4linux-tray.desktop'),
     Path('/etc/systemd/system/ha4linux.service'), Path('/etc/systemd/system/ha4linux.service.d'),
     Path('/etc/sudoers.d/ha4linux'),
