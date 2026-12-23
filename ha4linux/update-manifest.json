@@ -1,10 +1,10 @@
 {
   "channels": {
     "stable": {
-      "version": "0.5.19",
+      "version": "0.6.0",
       "changelog_url": "https://github.com/ikseth/ha-addons/tree/main/ha4linux",
-      "asset_url": "https://raw.githubusercontent.com/ikseth/ha-addons/main/ha4linux/update-assets/ha4linux-client-update-0.5.19.tar.gz",
-      "sha256": "26a6f6d4c841c4ce1cbb1453484307d6287ca4c5b849630c1fc7495ac47080be"
+      "asset_url": "https://raw.githubusercontent.com/ikseth/ha-addons/main/ha4linux/update-assets/ha4linux-client-update-0.6.0.tar.gz",
+      "sha256": "09407fad5a8f214062ab1dbb8064afb00d6f6d589695f37ec9f2497ae62f401e"
     }
   }
 }

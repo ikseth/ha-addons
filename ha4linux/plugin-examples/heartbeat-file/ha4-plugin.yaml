@@ -1,0 +1,23 @@
+# ha4 plugin, contract 1 (docs/ha4/PLUGINS.md at the root of the repository).
+contract: 1
+name: heartbeat-file
+version: 1.0.0
+description: Age of heartbeat files written by scheduled jobs
+platforms: [linux]
+target: {kind: host}
+privileged: false
+collect:
+  command: [bin/heartbeat-file, collect]
+  interval: 60s
+  timeout: 10s
+sensors:
+  - name: age
+    description: Seconds since the heartbeat file was last modified (one instance per file)
+    unit: s
+actions:
+  - name: selftest
+    description: Checks the configuration and that every heartbeat file can be inspected
+    command: [bin/heartbeat-file, selftest]
+    modifies: false
+    simulable: true
+    timeout: 10s

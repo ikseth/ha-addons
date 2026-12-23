@@ -36,6 +36,7 @@
 - `virtualbox`: estado de VMs de VirtualBox para un usuario configurado.
 - `services`: estado de servicios `systemd` de una watchlist configurable.
 - `app_policies`: estado de politicas por aplicacion (running/violating/allowed).
+- `plugins`: lecturas de los plugins permitidos (contrato 1, `../../docs/ha4/PLUGINS.md`), incluidas las herramientas como tipo `tool`.
 - `tools`: herramientas permitidas (manifiesto `herramienta.yaml`), sus tareas, ultimo estado y programacion; cache refrescada en segundo plano.
 
 ### Actuadores
@@ -43,6 +44,7 @@
 - `session_manager`: `status`, `activate`, `terminate` sobre sesiones graficas (`x11`/`wayland`).
 - `app_policy`: `status`, `allow`, `block`, `enforce`, `reload` para control generico de apps.
 - `message_dispatcher`: `send` para mensajeria remota por `broadcast` y/o `x11`.
+- `plugin_manager`: `status`, `invoke` sobre las acciones declaradas y permitidas de los plugins.
 - `tool_manager`: `status`, `run`, `simulate`, `enable_schedule`, `disable_schedule`, `logs` sobre las tareas de las herramientas permitidas (ver `TOOLS.md`).
 - `virtualbox_manager`: acciones por VM (`start`, `acpi_shutdown`, `savestate`; `poweroff/reset` solo si se habilitan).
 
@@ -59,7 +61,8 @@ Fuente declarativa en fichero JSON (`HA4LINUX_APP_POLICY_FILE`), con estructura:
 
 ## Seguridad
 
-- API protegida por Bearer token.
+- API protegida por Bearer token, con alcances `read`, `action` y `admin` (el token de siempre es `admin`); comparacion en tiempo constante.
+- Plugins: solo de root (comprobado antes de cada ejecucion), sensores con la cuenta `ha4plugin`, acciones con lista blanca a traves de un helper root.
 - TLS configurable para transporte seguro.
 - Operaciones sensibles mediante `sudo -n` y politica de `sudoers` restringida.
 - Allowlist opcional de usuarios de sesion (`allowed_session_users`).

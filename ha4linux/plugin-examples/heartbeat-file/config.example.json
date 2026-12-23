@@ -1,0 +1,5 @@
+{
+  "files": [
+    {"name": "nightly-backup", "path": "/var/lib/example/heartbeat", "warn_after": "26h", "fail_after": "50h"}
+  ]
+}

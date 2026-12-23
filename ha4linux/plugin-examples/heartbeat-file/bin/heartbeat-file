@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Example ha4 plugin: age of heartbeat files.
+
+Configuration (``HA4_PLUGIN_CONFIG``, JSON):
+    {"files": [{"name": "x", "path": "/abs/path", "warn_after": "26h", "fail_after": "50h"}]}
+
+collect  -> one reading of sensor ``age`` per file:
+            ok (younger than warn_after), mark (older), fail (older than fail_after),
+            down (missing), check (cannot be inspected).
+selftest -> checks the configuration; with --simulate it only reports what it would check.
+"""
+
+import json
+import os
+import re
+import sys
+import time
+
+DURATION_RE = re.compile(r"^(\d{1,7})\s*([smhd]?)$")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@/+-]{0,63}$")
+FACTORS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+def seconds(value):
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    match = DURATION_RE.match(str(value).strip())
+    if not match:
+        raise ValueError(f"invalid duration {value!r}")
+    return int(match.group(1)) * FACTORS[match.group(2)]
+
+
+def load_config():
+    path = os.environ.get("HA4_PLUGIN_CONFIG")
+    if not path:
+        return [], None
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    files = []
+    for item in data.get("files", []):
+        name = str(item.get("name", ""))
+        if not NAME_RE.match(name):
+            raise ValueError(f"invalid file name {name!r}")
+        if not str(item.get("path", "")).startswith("/"):
+            raise ValueError(f"{name}: path must be absolute")
+        warn, fail = seconds(item.get("warn_after", "26h")), seconds(item.get("fail_after", "50h"))
+        if fail < warn:
+            raise ValueError(f"{name}: fail_after must not be shorter than warn_after")
+        files.append({"name": name, "path": item["path"], "warn": warn, "fail": fail})
+    return files, path
+
+
+def reading(entry, now):
+    base = {"sensor": "age", "instance": entry["name"], "metrics": {"warn_after": entry["warn"], "fail_after": entry["fail"]}}
+    try:
+        age = int(now - os.stat(entry["path"]).st_mtime)
+    except FileNotFoundError:
+        return {**base, "status": "down", "value": None, "summary": "heartbeat file is missing"}
+    except OSError as exc:
+        return {**base, "status": "check", "value": None, "summary": f"cannot inspect: {exc.strerror}"}
+    status = "ok" if age < entry["warn"] else "mark" if age < entry["fail"] else "fail"
+    return {**base, "status": status, "value": age, "summary": f"last heartbeat {age // 60} min ago"}
+
+
+def main(argv):
+    command = argv[0] if argv else ""
+    if command == "collect":
+        files, _ = load_config()
+        now = time.time()
+        print(json.dumps({"contract": 1, "readings": [reading(entry, now) for entry in files]}))
+        return 0
+    if command == "selftest":
+        simulate = "--simulate" in argv[1:] or os.environ.get("HA4_PLUGIN_SIMULATE") == "1"
+        try:
+            files, path = load_config()
+        except (OSError, ValueError) as exc:
+            print(json.dumps({"ok": False, "summary": f"invalid configuration: {exc}"}))
+            return 0
+        if simulate:
+            print(json.dumps({"ok": True, "summary": f"would check {len(files)} file(s)",
+                              "data": {"config": path, "files": [f["name"] for f in files]}}))
+            return 0
+        missing = [f["name"] for f in files if not os.path.exists(f["path"])]
+        summary = f"{len(files)} file(s) configured, {len(missing)} missing"
+        print(json.dumps({"ok": not missing, "summary": summary, "data": {"config": path, "missing": missing}}))
+        return 0
+    print("usage: heartbeat-file collect | selftest [--simulate]", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

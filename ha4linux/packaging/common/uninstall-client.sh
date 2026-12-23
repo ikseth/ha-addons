@@ -27,4 +27,12 @@ if getent group ha4linux >/dev/null 2>&1; then
   groupdel ha4linux || true
 fi
 
+if id -u ha4plugin >/dev/null 2>&1; then
+  userdel ha4plugin || true
+fi
+
+if getent group ha4plugin >/dev/null 2>&1; then
+  groupdel ha4plugin || true
+fi
+
 log "Uninstall complete"

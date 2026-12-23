@@ -1,5 +1,9 @@
 # Herramientas: sensor `tools` y actuador `tool_manager`
 
+> Desde 0.6.0 las herramientas son un tipo de plugin (`kind: tool`) del contrato comun de la familia ha4
+> ([`docs/ha4/PLUGINS.md`](../../docs/ha4/PLUGINS.md), seccion 9). Este sensor y este actuador siguen igual,
+> como vista de compatibilidad. Con tokens por alcance, `status` y `logs` piden `read`; el resto, `action`.
+
 Desde 0.5.19, ha4linux sabe ver y controlar **herramientas**: servicios con tareas programadas que se
 describen a si mismos con un manifiesto. ha4linux no necesita conocer cada herramienta: le basta con que
 cumpla el formato de esta pagina. Viene **desactivado** y solo actua sobre las herramientas que la
@@ -265,8 +269,8 @@ No se registran otros parametros.
   `resultado`), que es la fuente fiable.
 - **La simulacion no hereda dependencias** del servicio (`After=`, `Wants=`): se lanza tal cual. La
   herramienta debe hacer su comprobacion previa (salida 76 si falta algo).
-- **Un solo token por equipo**: quien tenga el token de ha4linux puede usar todas las acciones
-  permitidas. Limita `allowed_actions` en equipos sensibles.
+- **Token de lectura**: desde 0.6.0 hay tokens por alcance; un token `read` ve el sensor y los registros pero
+  recibe 403 en `run`, `simulate` y la programacion. El token de siempre sigue pudiendo todo.
 
 ## Home Assistant
 

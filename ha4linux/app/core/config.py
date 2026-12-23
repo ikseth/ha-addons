@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 from typing import Any, Optional
 
+from app.core.auth import parse_token_entries
+
 _MISSING = object()
 
 
@@ -175,6 +177,10 @@ class Settings:
     tools_allowed_actions: list[str]
     tools_logs_max_lines: int
     tools_logs_max_bytes: int
+    api_tokens: list[dict[str, str]]
+    sensors_plugins: bool
+    actuator_plugins: bool
+    plugins_inventory_sec: int
 
     def __init__(self) -> None:
         self.config_file = _discover_config_file()
@@ -801,6 +807,42 @@ class Settings:
             minimum=1024,
             maximum=1048576,
         )
+
+        # Plugins (contract 1, docs/ha4/PLUGINS.md). As with tools, the root helper
+        # reads the allowlists from the JSON file: environment variables can only
+        # switch the agent side off, never widen what is allowed.
+        self.sensors_plugins = _as_bool(
+            _resolve_value(
+                config,
+                "HA4LINUX_SENSORS_PLUGINS",
+                False,
+                ("modules", "plugins", "enabled"),
+            ),
+            False,
+        )
+        self.actuator_plugins = _as_bool(
+            _resolve_value(
+                config,
+                "HA4LINUX_ACTUATOR_PLUGINS",
+                False,
+                ("actuators", "plugins", "enabled"),
+            ),
+            False,
+        )
+        self.plugins_inventory_sec = _as_int(
+            _resolve_value(
+                config,
+                "HA4LINUX_PLUGINS_INVENTORY_SEC",
+                300,
+                ("modules", "plugins", "inventory_sec"),
+            ),
+            300,
+            minimum=30,
+            maximum=86400,
+        )
+        # Scoped API tokens: only from the JSON file, stored as SHA-256 hashes.
+        raw_tokens = _pick_config_value(config, ("api", "tokens"), ("api_tokens",))
+        self.api_tokens = parse_token_entries(raw_tokens if raw_tokens is not _MISSING else [])
 
         raw_users = _resolve_value(
             config,
