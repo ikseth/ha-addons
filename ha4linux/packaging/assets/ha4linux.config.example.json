@@ -2,7 +2,8 @@
   "api": {
     "bind_host": "0.0.0.0",
     "bind_port": 8099,
-    "token": "__HA4LINUX_API_TOKEN__"
+    "token": "__HA4LINUX_API_TOKEN__",
+    "tokens": []
   },
   "tls": {
     "enabled": true,
@@ -102,6 +103,14 @@
         "/srv/docker/stacks"
       ],
       "cache_sec": 60
+    },
+    "plugins": {
+      "enabled": false,
+      "allowed": [],
+      "privileged": [],
+      "user": "ha4plugin",
+      "max_output_bytes": 65536,
+      "inventory_sec": 300
     }
   },
   "actuators": {
@@ -140,6 +149,10 @@
       ],
       "logs_max_lines": 200,
       "logs_max_bytes": 65536
+    },
+    "plugins": {
+      "enabled": false,
+      "allowed_actions": {}
     }
   },
   "app_policies": {

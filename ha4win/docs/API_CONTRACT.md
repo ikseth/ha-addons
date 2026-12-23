@@ -10,6 +10,10 @@ común con ha4linux es el que permite reutilizar `api.py`/`coordinator.py`; lo q
 va más allá pertenece al esquema 1.1. Las diferencias están marcadas
 explícitamente en cada sección.
 
+**Plugins y tokens por alcance:** el contrato común de la familia está en
+[`docs/ha4/PLUGINS.md`](../../docs/ha4/PLUGINS.md). ha4linux lo implementa desde 0.6.0; su sección
+«Especificación para ha4win» dice qué tiene que hacer este agente (pendiente).
+
 ## Transporte y autenticación
 
 - HTTPS por defecto (`tls.enabled = true`), certificado autofirmado generado en la

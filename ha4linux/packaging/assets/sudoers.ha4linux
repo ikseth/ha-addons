@@ -4,9 +4,11 @@ Cmnd_Alias HA4LINUX_VBOX = /usr/bin/VBoxManage list vms, /usr/bin/VBoxManage lis
 Cmnd_Alias HA4LINUX_UPDATE = /opt/ha4linux/update/ha4linux-update-apply-root.py, /opt/ha4linux/update/ha4linux-update-rollback-root.py
 Cmnd_Alias HA4LINUX_MESSAGE = /opt/ha4linux/ha4linux-message-root.py
 Cmnd_Alias HA4LINUX_TOOLS = /opt/ha4linux/ha4linux-tools-root.py *
+Cmnd_Alias HA4LINUX_PLUGINS = /opt/ha4linux/ha4linux-plugins-root.py *
 ha4linux ALL=(root) NOPASSWD: HA4LINUX_SESSION, HA4LINUX_APPS
 ha4linux ALL=(root) NOPASSWD: HA4LINUX_UPDATE
 ha4linux ALL=(root) NOPASSWD: HA4LINUX_MESSAGE
 ha4linux ALL=(root) NOPASSWD: HA4LINUX_TOOLS
+ha4linux ALL=(root) NOPASSWD: HA4LINUX_PLUGINS
 ha4linux ALL=(ALL) NOPASSWD: HA4LINUX_VBOX
 Defaults:ha4linux !requiretty

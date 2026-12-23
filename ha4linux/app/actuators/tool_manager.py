@@ -59,6 +59,9 @@ class ToolManagerActuator(Actuator):
             "params": {"tool": "tool name", "task": "task name", "lines": "logs only"},
         }
 
+    def required_scope(self, action: str, params: dict[str, Any]) -> str:
+        return "read" if str(action).strip().lower() in {"status", "logs"} else "action"
+
     def execute(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
         action_key = str(action).strip().lower()
         if action_key == "status":

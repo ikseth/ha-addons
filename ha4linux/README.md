@@ -4,7 +4,9 @@ Add-on modular para Home Assistant orientado a monitorizacion y control operativ
 
 ## Estado actual
 
-Version funcional `0.5.19` con:
+Version funcional `0.6.0` con:
+
+Changelog 0.6.0: plugins de sensores y actuadores (contrato 1 de la familia ha4, `docs/ha4/PLUGINS.md` en la raiz del repositorio): un manifiesto `ha4-plugin.yaml` y ejecutables que devuelven JSON, en `/etc/ha4linux/plugins.d/`, con comprobacion de dueño y permisos antes de cada ejecucion, sensores con la cuenta sin privilegios `ha4plugin`, tiempo maximo y limite de salida; acciones solo con lista blanca a traves de un helper root. Sensor `plugins`, `GET /v1/plugins` y actuador `plugin_manager`; las herramientas de 0.5.19 aparecen como plugins de tipo `tool` (el sensor `tools` y `tool_manager` no cambian). Tokens por alcance (`read`, `action`, `admin`) guardados como hash; el token de siempre conserva todo. `schema_version` 1.1 con `platform: "linux"`. Caducidad y huella del certificado propio en `capabilities.tls`. Plugin de ejemplo en `plugin-examples/heartbeat-file`. Home Assistant no cambia.
 
 Changelog 0.5.19: herramientas (servicios descritos por un manifiesto `herramienta.yaml`). Sensor `tools` con sus tareas, ultimo estado y programacion, y actuador `tool_manager` para lanzar una tarea, simularla, activar o desactivar su temporizador y leer sus registros, a traves de un helper root con lista de herramientas permitidas. Desactivado por defecto; Home Assistant no cambia. Auditoria de las acciones de los actuadores en el registro del servicio. Contrato en `docs/TOOLS.md`.
 
@@ -21,6 +23,8 @@ La version 0.5.16 del agente se omite para alinear la numeracion con la integrac
 - Actuador modular de politicas de apps: `app_policy` (`status`, `allow`, `block`, `enforce`, `reload`).
 - Actuador de mensajeria: `message_dispatcher` (`send`) con rutas configurables `broadcast` y `x11`.
 - Agente grafico opcional de bandeja (`ha4linux-tray`) para estado local y mensajes en sesiones KDE/LXDE compatibles.
+- Plugins (opcional y desactivado por defecto): sensor `plugins`, `GET /v1/plugins` y actuador `plugin_manager` (`status`, `invoke`). Contrato en `../docs/ha4/PLUGINS.md`.
+- Tokens por alcance (`read`, `action`, `admin`) ademas del token de siempre; ver `../docs/ha4/PLUGINS.md`, seccion 11.
 - Herramientas (opcional y desactivado por defecto): sensor `tools` y actuador `tool_manager` (`status`, `run`, `simulate`, `enable_schedule`, `disable_schedule`, `logs`). Ver `docs/TOOLS.md`.
 - Actuador de VirtualBox: `virtualbox_manager` (`status`, `start`, `acpi_shutdown`, `savestate`, con acciones peligrosas opt-in).
 - Robustez de VirtualBox: cache de estado, backoff exponencial y circuit breaker para evitar que un `VBoxManage` degradado arrastre el poll de HA.
@@ -84,6 +88,7 @@ Semantica:
 - `GET /v1/version`
 - `GET /v1/capabilities`
 - `GET /v1/sensors`
+- `GET /v1/plugins`
 - `GET /v1/update/status`
 - `POST /v1/update/check`
 - `POST /v1/update/apply`
@@ -154,6 +159,7 @@ template:
 - `POST /v1/actuators/virtualbox_manager/poweroff`
 - `POST /v1/actuators/virtualbox_manager/reset`
 - `POST /v1/actuators/tool_manager/{status,run,simulate,enable_schedule,disable_schedule,logs}` (ver `docs/TOOLS.md`)
+- `POST /v1/actuators/plugin_manager/{status,invoke}` (ver `../docs/ha4/PLUGINS.md`)
 
 `GET /v1/version` expone metadatos de version y rango de compatibilidad de la integracion HA:
 
@@ -262,6 +268,16 @@ Defaults:ha4linux !requiretty
 Para `action_on_block=disable_exec`, el instalador cliente incluye tambien `chmod` limitado al alias `HA4LINUX_APPS`.
 El servicio gestionado permite escritura en `/usr/bin`, `/usr/local/bin` y `/usr/lib` para que `ProtectSystem=full` no bloquee el cambio de permisos.
 Si una politica apunta a binarios fuera de esas rutas, anade un drop-in systemd especifico con `ReadWritePaths=<directorio-del-binario>`.
+
+### Plugins
+
+```sudoers
+Cmnd_Alias HA4LINUX_PLUGINS = /opt/ha4linux/ha4linux-plugins-root.py *
+ha4linux ALL=(root) NOPASSWD: HA4LINUX_PLUGINS
+```
+
+El helper comprueba dueño y permisos de cada plugin y lee la politica de `/etc/ha4linux/config.json`.
+Detalle en `../docs/ha4/PLUGINS.md`.
 
 ### Herramientas
 

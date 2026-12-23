@@ -62,6 +62,8 @@ Esto intenta `terminate` de la sesion grafica activa.
 ## Pruebas automaticas de la integracion
 
 - `tests/ha4linux/test_system_updates.py`: logica pura, sin Home Assistant (`python3 -m pytest`).
+- `tests/ha4linux/test_plugins_helper.py`, `test_plugins_agent.py`: plugins (helper root con plugins reales en una carpeta temporal, cliente, actuador y registro).
+- `tests/ha4linux/test_api_scopes.py`: tokens por alcance contra la API real; necesita FastAPI (`requirements.txt`), se omite sin el.
 - `tests/ha4linux/test_ha_*.py`: con Home Assistant real en memoria. Se omiten si no esta instalado `pytest-homeassistant-custom-component`:
 
 ```bash

@@ -5,11 +5,13 @@ from typing import Any, Optional
 from app.actuators.app_policy import AppPolicyActuator
 from app.actuators.base import Actuator
 from app.actuators.message_dispatcher import MessageDispatcherActuator
+from app.actuators.plugin_manager import PluginManagerActuator
 from app.actuators.session_manager import SessionManagerActuator
 from app.actuators.tool_manager import ToolManagerActuator
 from app.actuators.virtualbox_manager import VirtualBoxManagerActuator
 from app.core.app_policy_manager import AppPolicyManager
 from app.core.config import Settings
+from app.core.plugins import PluginsClient, PluginsHelperUnavailable
 from app.core.tools import ToolsClient, ToolsHelperUnavailable
 from app.core.virtualbox import VirtualBoxClient
 from app.sensors.app_policies import AppPoliciesSensor
@@ -18,6 +20,7 @@ from app.sensors.cpu_load import CpuLoadSensor
 from app.sensors.filesystem import FilesystemSensor
 from app.sensors.memory import MemorySensor
 from app.sensors.network import NetworkSensor
+from app.sensors.plugins import PluginsSensor
 from app.sensors.raid_mdstat import RaidMdstatSensor
 from app.sensors.services import ServicesSensor
 from app.sensors.system_info import SystemInfoSensor
@@ -33,6 +36,8 @@ class ModuleRegistry:
         self.sensors: dict[str, Sensor] = {}
         self.actuators: dict[str, Actuator] = {}
         self.app_policy_manager: Optional[AppPolicyManager] = None
+        self.tools_client: Optional[ToolsClient] = None
+        self.plugins_client: Optional[PluginsClient] = None
 
     def load(self) -> None:
         if self.settings.sensors_cpu:
@@ -129,6 +134,7 @@ class ModuleRegistry:
                     )
 
         self._load_tools()
+        self._load_plugins()
 
         if self.settings.readonly_mode:
             LOGGER.info("Readonly mode enabled: actuator modules are disabled")
@@ -142,6 +148,7 @@ class ModuleRegistry:
         except ToolsHelperUnavailable as exc:
             LOGGER.info("Skipping tools modules: %s", exc)
             return
+        self.tools_client = client
         if self.settings.sensors_tools:
             self.sensors[ToolsSensor.id] = ToolsSensor(client)
         if actuator_enabled:
@@ -154,6 +161,41 @@ class ModuleRegistry:
                 )
             except ValueError as exc:
                 LOGGER.info("Skipping actuator '%s': %s", ToolManagerActuator.id, exc)
+
+    def _load_plugins(self) -> None:
+        actuator_enabled = self.settings.actuator_plugins and not self.settings.readonly_mode
+        if not (self.settings.sensors_plugins or actuator_enabled):
+            return
+        tool_manager = self.actuators.get(ToolManagerActuator.id)
+        tools_verbs: list[str] = []
+        if isinstance(tool_manager, ToolManagerActuator):
+            tools_verbs = list(tool_manager.allowed_actions)
+        try:
+            client = PluginsClient(
+                inventory_sec=self.settings.plugins_inventory_sec,
+                tools_inventory=self.tools_client.cached_inventory if self.tools_client else None,
+                tools_allowed_verbs=tools_verbs,
+            )
+        except PluginsHelperUnavailable as exc:
+            LOGGER.info("Skipping plugins modules: %s", exc)
+            return
+        self.plugins_client = client
+        if self.settings.sensors_plugins:
+            self.sensors[PluginsSensor.id] = PluginsSensor(client)
+        if actuator_enabled:
+            self.actuators[PluginManagerActuator.id] = PluginManagerActuator(
+                client=client,
+                tool_manager=tool_manager,
+            )
+
+    def required_scope(self, actuator_id: str, action: str, params: dict[str, Any]) -> str:
+        actuator = self.actuators.get(actuator_id)
+        if actuator is None:
+            return "action"
+        try:
+            return actuator.required_scope(action, params)
+        except Exception:  # noqa: BLE001 - be strict when in doubt
+            return "action"
 
     def _build_virtualbox_client(self) -> Optional[VirtualBoxClient]:
         if not self.settings.virtualbox_user:

@@ -5,7 +5,9 @@ from typing import Any, Optional
 
 import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 
+from app.core.auth import Principal, TokenStore
 from app.core.config import Settings
 from app.core.registry import ModuleRegistry
 from app.core.runtime_state import (
@@ -13,14 +15,16 @@ from app.core.runtime_state import (
     load_runtime_state,
     record_authenticated_client,
 )
+from app.core.tls_info import CertificateInfo
 from app.core.update_manager import UpdateManager
 
 settings = Settings()
 registry = ModuleRegistry(settings=settings)
 registry.load()
 
-API_VERSION = "0.5.19"
-API_SCHEMA_VERSION = "1.0"
+API_VERSION = "0.6.0"
+API_SCHEMA_VERSION = "1.1"
+API_PLATFORM = "linux"
 API_MIN_INTEGRATION_VERSION = "0.3.0"
 API_MAX_INTEGRATION_VERSION = "0.6.x"
 
@@ -38,7 +42,30 @@ update_manager = UpdateManager(
     rollback_command=settings.remote_update_rollback_command,
 )
 
+token_store = TokenStore(settings.api_token, settings.api_tokens)
+certificate = CertificateInfo(settings.tls_enabled, settings.tls_certfile)
+
 app = FastAPI(title="HA4Linux", version=API_VERSION)
+
+
+class ScopeForbidden(Exception):
+    def __init__(self, principal: Principal, required: str) -> None:
+        super().__init__(required)
+        self.principal = principal
+        self.required = required
+
+
+@app.exception_handler(ScopeForbidden)
+def _scope_forbidden(_: Request, exc: ScopeForbidden) -> JSONResponse:
+    return JSONResponse(
+        status_code=403,
+        content={
+            "ok": False,
+            "code": "forbidden_scope",
+            "error": f"token '{exc.principal.name}' has scope '{exc.principal.scope}'; '{exc.required}' required",
+            "required_scope": exc.required,
+        },
+    )
 
 AUDIT_LOGGER = logging.getLogger("ha4linux.audit")
 if not AUDIT_LOGGER.handlers:
@@ -55,16 +82,23 @@ def audit_actuator_action(
     action: str,
     params: dict[str, Any],
     result: dict[str, Any],
+    token_name: str = "-",
 ) -> None:
     """Log who ran which action and the outcome; never the free-form parameters."""
     target = ""
     if actuator_id == "tool_manager":
         target = f" tool={params.get('tool')!r} task={params.get('task')!r}"
+    elif actuator_id == "plugin_manager":
+        target = (
+            f" plugin={params.get('plugin')!r} plugin_action={params.get('action')!r}"
+            f" simulate={params.get('simulate') is True}"
+        )
     AUDIT_LOGGER.info(
-        "actuator=%s action=%s client=%s%s ok=%s code=%s",
+        "actuator=%s action=%s client=%s token=%s%s ok=%s code=%s",
         actuator_id,
         action,
         client_host or "-",
+        token_name,
         target,
         bool(result.get("ok")),
         result.get("code") or "-",
@@ -75,15 +109,29 @@ def require_auth(
     request: Request,
     authorization: Optional[str] = Header(default=None),
     user_agent: Optional[str] = Header(default=None),
-) -> None:
-    expected = f"Bearer {settings.api_token}"
-    if authorization != expected:
+) -> Principal:
+    principal = token_store.authenticate(authorization)
+    if principal is None:
         raise HTTPException(status_code=401, detail="Unauthorized")
     record_authenticated_client(
         host=request.client.host if request.client else None,
         user_agent=user_agent,
         path=request.url.path,
     )
+    return principal
+
+
+def require_scope(scope: str):
+    def dependency(principal: Principal = Depends(require_auth)) -> Principal:
+        if not principal.allows(scope):
+            raise ScopeForbidden(principal, scope)
+        return principal
+
+    return dependency
+
+
+require_read = require_scope("read")
+require_admin = require_scope("admin")
 
 
 def require_local_request(request: Request) -> None:
@@ -98,9 +146,16 @@ def health() -> dict[str, str]:
 
 
 @app.get("/v1/capabilities")
-def capabilities(_: None = Depends(require_auth)) -> dict[str, Any]:
+def capabilities(principal: Principal = Depends(require_read)) -> dict[str, Any]:
     return {
         "transport": "https" if settings.tls_enabled else "http",
+        "platform": API_PLATFORM,
+        "auth": {"token": principal.name, "scope": principal.scope},
+        "tls": certificate.describe(),
+        "plugins": {
+            "contract": 1,
+            "enabled": registry.plugins_client is not None,
+        },
         "sensors": sorted(registry.sensors.keys()),
         "actuators": sorted(registry.actuators.keys()),
         "actuator_details": registry.actuator_capabilities(),
@@ -116,10 +171,11 @@ def capabilities(_: None = Depends(require_auth)) -> dict[str, Any]:
 
 
 @app.get("/v1/version")
-def version(_: None = Depends(require_auth)) -> dict[str, Any]:
+def version(_: Principal = Depends(require_read)) -> dict[str, Any]:
     return {
         "api_version": API_VERSION,
         "schema_version": API_SCHEMA_VERSION,
+        "platform": API_PLATFORM,
         "min_integration_version": API_MIN_INTEGRATION_VERSION,
         "max_integration_version": API_MAX_INTEGRATION_VERSION,
         "build": {
@@ -131,24 +187,31 @@ def version(_: None = Depends(require_auth)) -> dict[str, Any]:
 
 
 @app.get("/v1/sensors")
-def sensors(_: None = Depends(require_auth)) -> dict[str, Any]:
+def sensors(_: Principal = Depends(require_read)) -> dict[str, Any]:
     return registry.collect_sensors()
 
 
+@app.get("/v1/plugins")
+def plugins(_: Principal = Depends(require_read)) -> dict[str, Any]:
+    if registry.plugins_client is None:
+        return {"enabled": False, "contract": 1, "plugins": [], "invalid": []}
+    return {"enabled": True, **registry.plugins_client.view()}
+
+
 @app.get("/v1/update/status")
-def update_status(_: None = Depends(require_auth)) -> dict[str, Any]:
+def update_status(_: Principal = Depends(require_read)) -> dict[str, Any]:
     return update_manager.status()
 
 
 @app.post("/v1/update/check")
-def update_check(_: None = Depends(require_auth)) -> dict[str, Any]:
+def update_check(_: Principal = Depends(require_admin)) -> dict[str, Any]:
     return update_manager.check()
 
 
 @app.post("/v1/update/apply")
 def update_apply(
     payload: Optional[dict[str, Any]] = None,
-    _: None = Depends(require_auth),
+    _: Principal = Depends(require_admin),
 ) -> dict[str, Any]:
     requested = payload or {}
     target_version = requested.get("target_version")
@@ -156,7 +219,7 @@ def update_apply(
 
 
 @app.post("/v1/update/rollback")
-def update_rollback(_: None = Depends(require_auth)) -> dict[str, Any]:
+def update_rollback(_: Principal = Depends(require_admin)) -> dict[str, Any]:
     return update_manager.rollback()
 
 
@@ -166,6 +229,7 @@ def tray_status(_: None = Depends(require_local_request)) -> dict[str, Any]:
         "ok": True,
         "api_version": API_VERSION,
         "schema_version": API_SCHEMA_VERSION,
+        "platform": API_PLATFORM,
         "bind_port": settings.bind_port,
         "tls_enabled": settings.tls_enabled,
         "readonly_mode": settings.readonly_mode,
@@ -193,9 +257,17 @@ def actuator_action(
     action: str,
     request: Request,
     payload: Optional[dict[str, Any]] = None,
-    _: None = Depends(require_auth),
+    principal: Principal = Depends(require_auth),
 ) -> dict[str, Any]:
     params = payload or {}
+    required = registry.required_scope(actuator_id, action, params)
+    if not principal.allows(required):
+        AUDIT_LOGGER.info(
+            "actuator=%s action=%s client=%s token=%s denied scope=%s required=%s",
+            actuator_id, action, request.client.host if request.client else "-",
+            principal.name, principal.scope, required,
+        )
+        raise ScopeForbidden(principal, required)
     result = registry.execute_actuator(
         actuator_id=actuator_id,
         action=action,
@@ -207,6 +279,7 @@ def actuator_action(
         action,
         params,
         result,
+        principal.name,
     )
     return result
 

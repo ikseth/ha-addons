@@ -22,6 +22,8 @@ UPDATE_ROLLBACK_WORKER_SRC="${HA4LINUX_ROOT}/packaging/assets/ha4linux-update-ro
 VENV_HELPER_SRC="${HA4LINUX_ROOT}/packaging/assets/ha4linux-venv.py"
 MESSAGE_ROOT_SRC="${HA4LINUX_ROOT}/packaging/assets/ha4linux-message-root.py"
 TOOLS_ROOT_SRC="${HA4LINUX_ROOT}/packaging/assets/ha4linux-tools-root.py"
+PLUGINS_ROOT_SRC="${HA4LINUX_ROOT}/packaging/assets/ha4linux-plugins-root.py"
+TOKEN_TOOL_SRC="${HA4LINUX_ROOT}/packaging/assets/ha4linux-token.py"
 
 INSTALL_DIR="/opt/ha4linux"
 TRAY_DIR="${INSTALL_DIR}/tray"
@@ -46,6 +48,11 @@ UPDATE_ROLLBACK_WORKER_TARGET="${UPDATE_DIR}/ha4linux-update-rollback-worker.py"
 VENV_HELPER_TARGET="${UPDATE_DIR}/ha4linux-venv.py"
 MESSAGE_ROOT_TARGET="${INSTALL_DIR}/ha4linux-message-root.py"
 TOOLS_ROOT_TARGET="${INSTALL_DIR}/ha4linux-tools-root.py"
+PLUGINS_ROOT_TARGET="${INSTALL_DIR}/ha4linux-plugins-root.py"
+TOKEN_TOOL_TARGET="${INSTALL_DIR}/ha4linux-token.py"
+PLUGINS_DIR="/etc/ha4linux/plugins.d"
+PLUGINS_CONF_DIR="/etc/ha4linux/plugins.conf.d"
+PLUGIN_USER="ha4plugin"
 ICON_TARGET="${INSTALL_DIR}/ha4linux-icon.png"
 TRAY_DESKTOP_TARGET="${AUTOSTART_DIR}/ha4linux-tray.desktop"
 LOG_DIR="/var/log/ha4linux"
@@ -217,10 +224,14 @@ lines.append("Cmnd_Alias HA4LINUX_MESSAGE = /opt/ha4linux/ha4linux-message-root.
 # (enabled flags, allowed tools) from the root-owned config.json and refuses
 # everything while the tools module is disabled.
 lines.append("Cmnd_Alias HA4LINUX_TOOLS = /opt/ha4linux/ha4linux-tools-root.py *")
+# The plugins helper takes a fixed verb and validated names, checks ownership and
+# permissions of every plugin file and reads its allowlists from config.json.
+lines.append("Cmnd_Alias HA4LINUX_PLUGINS = /opt/ha4linux/ha4linux-plugins-root.py *")
 lines.append("ha4linux ALL=(root) NOPASSWD: HA4LINUX_SESSION, HA4LINUX_APPS")
 lines.append("ha4linux ALL=(root) NOPASSWD: HA4LINUX_UPDATE")
 lines.append("ha4linux ALL=(root) NOPASSWD: HA4LINUX_MESSAGE")
 lines.append("ha4linux ALL=(root) NOPASSWD: HA4LINUX_TOOLS")
+lines.append("ha4linux ALL=(root) NOPASSWD: HA4LINUX_PLUGINS")
 
 if virtualbox_enabled:
     lines.append("ha4linux ALL=(ALL) NOPASSWD: HA4LINUX_VBOX")
@@ -590,6 +601,19 @@ install_deps() {
 ensure_system_user() {
   getent group ha4linux >/dev/null || groupadd --system ha4linux
 
+  # Unprivileged account for plugin sensors: no login, no home, not in the
+  # ha4linux group, so it cannot read the API token.
+  getent group "${PLUGIN_USER}" >/dev/null || groupadd --system "${PLUGIN_USER}"
+  if ! id -u "${PLUGIN_USER}" >/dev/null 2>&1; then
+    useradd \
+      --system \
+      --gid "${PLUGIN_USER}" \
+      --home-dir / \
+      --no-create-home \
+      --shell /usr/sbin/nologin \
+      "${PLUGIN_USER}"
+  fi
+
   if ! id -u ha4linux >/dev/null 2>&1; then
     useradd \
       --system \
@@ -618,10 +642,17 @@ install_files() {
   [[ -f "${VENV_HELPER_SRC}" ]] || fail "venv helper not found"
   [[ -f "${MESSAGE_ROOT_SRC}" ]] || fail "message root helper not found"
   [[ -f "${TOOLS_ROOT_SRC}" ]] || fail "tools root helper not found"
+  [[ -f "${PLUGINS_ROOT_SRC}" ]] || fail "plugins root helper not found"
+  [[ -f "${TOKEN_TOOL_SRC}" ]] || fail "token tool not found"
 
   mkdir -p "${INSTALL_DIR}" "${TRAY_DIR}" "${UPDATE_DIR}" "${ETC_DIR}" "${CERT_DIR}" "${POLICY_DIR}" "${LOG_DIR}" "${DATA_DIR}" "${AUTOSTART_DIR}"
   chown root:ha4linux "${POLICY_DIR}"
   chmod 770 "${POLICY_DIR}"
+  # Plugins: only root may write here (the plugins helper refuses anything else).
+  mkdir -p "${PLUGINS_DIR}" "${PLUGINS_CONF_DIR}"
+  chown root:root "${ETC_DIR}" "${PLUGINS_DIR}" "${PLUGINS_CONF_DIR}"
+  chmod go-w "${ETC_DIR}"
+  chmod 755 "${PLUGINS_DIR}" "${PLUGINS_CONF_DIR}"
 
   rm -rf "${INSTALL_DIR}/app"
   rm -rf "${TRAY_DIR}"
@@ -640,6 +671,8 @@ install_files() {
   install -m 755 "${VENV_HELPER_SRC}" "${VENV_HELPER_TARGET}"
   install -m 755 "${MESSAGE_ROOT_SRC}" "${MESSAGE_ROOT_TARGET}"
   install -m 755 "${TOOLS_ROOT_SRC}" "${TOOLS_ROOT_TARGET}"
+  install -m 755 "${PLUGINS_ROOT_SRC}" "${PLUGINS_ROOT_TARGET}"
+  install -m 700 "${TOKEN_TOOL_SRC}" "${TOKEN_TOOL_TARGET}"
 
   chmod 755 "${TRAY_DIR}/ha4linux-tray"
   chown -R root:root "${INSTALL_DIR}"
