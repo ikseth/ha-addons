@@ -271,6 +271,20 @@ def test_actuator_invoke_rejections(params, code):
     assert actuator.execute("invoke", params)["code"] == code
 
 
+def test_actions_do_not_wait_for_the_cache():
+    """Right after a restart the caches are empty: actions must still find exec plugins and tools."""
+    client = make_client(tools=lambda: {"status": "loading", "tools": [], "invalid": []})
+    tool_manager = FakeToolManager()
+    actuator = PluginManagerActuator(client, tool_manager)
+    result = actuator.execute("invoke", {"plugin": "demo", "action": "poke"})
+    assert result["ok"] and client.run_helper.calls[0] == ("inventory",)
+    assert actuator.execute("invoke", {"plugin": "dedup", "action": "aplicar.logs"})["ok"]
+    assert tool_manager.calls == [("logs", {"tool": "dedup", "task": "aplicar"})]
+    tool_manager.execute = lambda action, params: {"ok": True, "refreshed_at": "t", "tools": TOOLS["tools"]}
+    status = actuator.execute("status", {"plugin": "dedup"})
+    assert status["ok"] and status["plugin"]["kind"] == "tool" and status["plugin"]["name"] == "dedup"
+
+
 def test_actuator_status():
     actuator, client, _ = make_actuator()
     assert actuator.execute("status", {})["plugins_total"] == 2

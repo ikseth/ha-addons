@@ -4,7 +4,7 @@ import re
 from typing import Any, Optional
 
 from app.actuators.base import Actuator
-from app.core.plugins import TOOL_VERBS, PluginsClient
+from app.core.plugins import TOOL_VERBS, PluginsClient, tool_as_plugin
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 _TOOL_ACTION_RE = re.compile(r"^([a-z0-9][a-z0-9-]{0,62})\.([a-z_]{1,32})$")
@@ -65,11 +65,19 @@ class PluginManagerActuator(Actuator):
             return {"ok": True, "action": "status", **self.client.view()}
         if not isinstance(plugin, str) or not _NAME_RE.match(plugin):
             return _error("invalid_argument", "Invalid plugin name")
-        if params.get("refresh") is True and self.client.kind_of(plugin) == "exec":
+        is_exec = self.client.is_exec_plugin(plugin)
+        if is_exec and params.get("refresh") is True:
             self.client.collect(plugin)
         for entry in self.client.view()["plugins"]:
             if entry["name"] == plugin:
                 return {"ok": True, "action": "status", "plugin": entry}
+        if not is_exec and self.tool_manager is not None:
+            # The tools cache may still be loading: ask tool_manager directly.
+            result = self.tool_manager.execute("status", {"tool": plugin})
+            tools = result.get("tools") if result.get("ok") else None
+            if tools:
+                view = tool_as_plugin(tools[0], result.get("refreshed_at"), self.client.tools_allowed_verbs)
+                return {"ok": True, "action": "status", "plugin": view}
         return _error("plugin_not_found", f"Plugin '{plugin}' not found or not allowed")
 
     def _invoke(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -84,10 +92,10 @@ class PluginManagerActuator(Actuator):
         if extra:
             return _error("invalid_argument", f"Actions take no parameters: {', '.join(sorted(extra))}")
 
-        kind = self.client.kind_of(plugin)
-        if kind == "tool":
-            return self._invoke_tool(plugin, target, simulate, params.get("lines"))
-        if kind is None:
+        if not self.client.is_exec_plugin(plugin):
+            # Tools are resolved by tool_manager, which applies the tools policy itself.
+            if self.tool_manager is not None and _TOOL_ACTION_RE.match(target):
+                return self._invoke_tool(plugin, target, simulate, params.get("lines"))
             return _error("plugin_not_found", f"Plugin '{plugin}' not found or not allowed")
         if not _NAME_RE.match(target):
             return _error("invalid_argument", "Invalid action name")

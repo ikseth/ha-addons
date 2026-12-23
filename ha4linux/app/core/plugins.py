@@ -214,12 +214,17 @@ class PluginsClient:
         self.invalidate(name)
         return result
 
-    def kind_of(self, name: str) -> Optional[str]:
-        view = self.view(schedule=False)
-        for plugin in view["plugins"]:
-            if plugin["name"] == name:
-                return plugin["kind"]
-        return None
+    def ensure_inventory(self) -> None:
+        """Load the exec inventory now if there is none yet (actions must not depend on the cache)."""
+        with self._lock:
+            loaded = self._inventory is not None
+        if not loaded:
+            self.refresh_inventory()
+
+    def is_exec_plugin(self, name: str) -> bool:
+        self.ensure_inventory()
+        with self._lock:
+            return any(plugin["name"] == name for plugin in (self._inventory or {}).get("plugins", []))
 
     def _interval(self, name: str) -> int:
         for plugin in (self._inventory or {}).get("plugins", []):
