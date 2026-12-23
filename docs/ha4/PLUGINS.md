@@ -240,9 +240,13 @@ El mismo contenido, más `enabled`. Con los plugins desactivados devuelve
 Respuesta de `invoke` en un plugin `exec`:
 
 ```json
-{"ok": true, "action": "invoke", "plugin": "x", "simulated": false,
+{"ok": true, "action": "invoke", "plugin": "x", "plugin_action": "y", "simulated": false,
  "requested_at": "...", "summary": "...", "data": {}, "duration_ms": 812}
 ```
+
+En un plugin `tool`, la respuesta es la de `tool_manager` ([TOOLS.md](../../ha4linux/docs/TOOLS.md)) más
+`action: "invoke"`, `plugin`, `plugin_action`, `simulated` y `tool_action`, que es la acción de `tool_manager` que
+se ejecutó (`run`, `simulate`, `logs`…).
 
 - **La acción escribe** un JSON `{"ok": <bool>, "summary": "...", "data": {...}}` y termina con código 0. Si el
   plugin dice `ok: false`, la respuesta lleva `code: "action_failed"` y el `summary` como `error`.

@@ -233,13 +233,18 @@ def test_actuator_invoke_exec_plugin():
     actuator, client, _ = make_actuator()
     result = actuator.execute("invoke", {"plugin": "demo", "action": "poke", "simulate": True})
     assert result["ok"] and result["simulated"] is True
+    assert result["action"] == "invoke" and result["plugin_action"] == "poke"
     assert client.run_helper.calls[-1] == ("invoke", "demo", "poke", "--simulate")
     assert client._next_due["demo"] == 0.0
 
 
 def test_actuator_invoke_tool_routes_to_tool_manager():
     actuator, _, tool_manager = make_actuator()
-    assert actuator.execute("invoke", {"plugin": "dedup", "action": "aplicar.run", "simulate": True})["ok"]
+    tool_manager.execute = lambda action, params: (tool_manager.calls.append((action, params)) or
+                                                    {"ok": True, "action": action, "tool": "dedup"})
+    result = actuator.execute("invoke", {"plugin": "dedup", "action": "aplicar.run", "simulate": True})
+    assert result["ok"] and result["action"] == "invoke" and result["tool_action"] == "simulate"
+    assert result["plugin_action"] == "aplicar.run" and result["simulated"] is True
     assert actuator.execute("invoke", {"plugin": "dedup", "action": "aplicar.logs", "lines": 5})["ok"]
     assert tool_manager.calls == [
         ("simulate", {"tool": "dedup", "task": "aplicar"}),

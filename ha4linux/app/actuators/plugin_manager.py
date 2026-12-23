@@ -93,7 +93,8 @@ class PluginManagerActuator(Actuator):
             return _error("invalid_argument", "Invalid action name")
         if "lines" in params:
             return _error("invalid_argument", "Actions take no parameters: lines")
-        return {"action": "invoke", **self.client.invoke(plugin, target, simulate)}
+        result = self.client.invoke(plugin, target, simulate)
+        return {**result, "action": "invoke", "plugin": plugin, "plugin_action": target}
 
     def _invoke_tool(self, tool: str, target: str, simulate: bool, lines: Any) -> dict[str, Any]:
         match = _TOOL_ACTION_RE.match(target)
@@ -108,4 +109,13 @@ class PluginManagerActuator(Actuator):
         if verb == "logs" and lines is not None:
             params["lines"] = lines
         result = self.tool_manager.execute("simulate" if simulate else verb, params)
-        return {"action": "invoke", "plugin": tool, "plugin_action": target, "simulated": simulate, **result}
+        # tool_manager answers with its own "action" (run, simulate, logs...): keep it as tool_action.
+        tool_action = result.get("action", "simulate" if simulate else verb)
+        return {
+            **result,
+            "action": "invoke",
+            "plugin": tool,
+            "plugin_action": target,
+            "tool_action": tool_action,
+            "simulated": simulate,
+        }
