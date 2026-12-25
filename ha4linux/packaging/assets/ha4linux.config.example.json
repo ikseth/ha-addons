@@ -93,6 +93,9 @@
       "updates_command_timeout_sec": 60,
       "updates_max_packages": 25
     },
+    "hardware": {
+      "enabled": true
+    },
     "app_policies": {
       "enabled": true
     },

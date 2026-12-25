@@ -4,7 +4,9 @@ Add-on modular para Home Assistant orientado a monitorizacion y control operativ
 
 ## Estado actual
 
-Version funcional `0.6.0` con:
+Version funcional `0.6.1` con:
+
+Changelog 0.6.1: datos de inventario, sin privilegios y solo añadiendo campos. `network` da por interfaz `mac`, `state` y `addresses` (familia, direccion, prefijo y ambito, desde `ip -json address`; sin `ip`, la MAC y el estado salen de `/sys/class/net` y no hay `addresses`). Sensor nuevo `hardware` (activo por defecto, `modules.hardware.enabled`): modelo de CPU, fabricante, producto, placa y BIOS de `/sys/class/dmi/id` (sin numeros de serie del equipo), hora de arranque y discos fisicos con `lsblk` (modelo, tamaño, numero de serie, giratorio o no, transporte). Lo estatico se cachea 5 minutos. Lo que necesita root (modulos de memoria, SMART) queda fuera. Home Assistant no cambia.
 
 Changelog 0.6.0: plugins de sensores y actuadores (contrato 1 de la familia ha4, `docs/ha4/PLUGINS.md` en la raiz del repositorio): un manifiesto `ha4-plugin.yaml` y ejecutables que devuelven JSON, en `/etc/ha4linux/plugins.d/`, con comprobacion de dueño y permisos antes de cada ejecucion, sensores con la cuenta sin privilegios `ha4plugin`, tiempo maximo y limite de salida; acciones solo con lista blanca a traves de un helper root. Sensor `plugins`, `GET /v1/plugins` y actuador `plugin_manager`; las herramientas de 0.5.19 aparecen como plugins de tipo `tool` (el sensor `tools` y `tool_manager` no cambian). Tokens por alcance (`read`, `action`, `admin`) guardados como hash; el token de siempre conserva todo. `schema_version` 1.1 con `platform: "linux"`. Caducidad y huella del certificado propio en `capabilities.tls`. Plugin de ejemplo en `plugin-examples/heartbeat-file`. Home Assistant no cambia.
 
@@ -18,6 +20,7 @@ La version 0.5.16 del agente se omite para alinear la numeracion con la integrac
 - Sensores de infraestructura: `raid_mdstat`, `virtualbox`, `services`.
 - Sensor de almacenamiento local: `filesystem` (sin FS de red por defecto).
 - Sensor de sistema: `system_info` (distro/kernel/gestor de paquetes y updates pendientes cacheadas).
+- Sensor de inventario: `hardware` (CPU, equipo, placa y BIOS, arranque y discos fisicos; desde 0.6.1).
 - Sensor modular de politicas de apps: `app_policies`.
 - Actuador de sesion grafica: `session_manager` (`status`, `activate`, `terminate`).
 - Actuador modular de politicas de apps: `app_policy` (`status`, `allow`, `block`, `enforce`, `reload`).
@@ -205,6 +208,7 @@ Con filtros configurables:
 
 - Contadores agregados RX/TX (`total_*` y `*_kib_window`).
 - Contadores diferenciados por interfaz en `interfaces`.
+- Desde 0.6.1, por interfaz: `mac`, `state` (`up`, `down`, `lowerlayerdown`...) y `addresses` (lista de `family`, `address`, `prefix` y `scope`). Si `ip` no esta disponible, `addresses` no aparece (no se sabe), que no es lo mismo que una lista vacia (no tiene).
 - Seleccion declarativa de interfaces via `include_interfaces` y `exclude_interfaces`.
 - Modo de agregado `selected|all` para decidir si el resumen usa solo las interfaces elegidas o todas las disponibles.
 

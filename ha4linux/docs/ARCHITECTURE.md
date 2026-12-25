@@ -32,7 +32,9 @@
 - `memory`: memoria total/disponible/usada.
 - `network`: trafico RX/TX total e interfaces.
 - `network` soporta filtrado declarativo por interfaz y deltas por interfaz para HA.
+- `network`, desde 0.6.1: `mac`, `state` y `addresses` por interfaz (`ip -json address`; sin `ip`, sin `addresses`).
 - `raid_mdstat`: estado de arrays Linux MD (`/proc/mdstat`).
+- `hardware` (0.6.1): modelo de CPU, DMI sin numeros de serie, hora de arranque y discos fisicos (`lsblk`), sin privilegios; lo estatico, en cache 5 minutos.
 - `virtualbox`: estado de VMs de VirtualBox para un usuario configurado.
 - `services`: estado de servicios `systemd` de una watchlist configurable.
 - `app_policies`: estado de politicas por aplicacion (running/violating/allowed).

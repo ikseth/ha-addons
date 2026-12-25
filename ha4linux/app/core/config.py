@@ -134,6 +134,7 @@ class Settings:
     sensors_filesystem: bool
     sensors_app_policies: bool
     sensors_system_info: bool
+    sensors_hardware: bool
     actuator_session: bool
     actuator_app_policy: bool
     actuator_virtualbox: bool
@@ -335,6 +336,16 @@ class Settings:
                 True,
                 ("modules", "system_info", "enabled"),
                 ("sensors_system_info",),
+            ),
+            True,
+        )
+        self.sensors_hardware = _as_bool(
+            _resolve_value(
+                config,
+                "HA4LINUX_SENSORS_HARDWARE",
+                True,
+                ("modules", "hardware", "enabled"),
+                ("sensors_hardware",),
             ),
             True,
         )

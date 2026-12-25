@@ -176,7 +176,7 @@ def _registry(tmp_path, monkeypatch, tools_module, tools_actuator, readonly=Fals
         "readonly_mode": readonly,
         "modules": {name: {"enabled": False} for name in
                     ("cpu", "memory", "network", "raid", "virtualbox", "services", "filesystem",
-                     "system_info", "app_policies")},
+                     "system_info", "hardware", "app_policies")},
         "actuators": {name: {"enabled": False} for name in ("session", "app_policy", "message", "virtualbox")},
     }
     config["modules"]["tools"] = {"enabled": tools_module}

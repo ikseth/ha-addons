@@ -22,7 +22,7 @@ settings = Settings()
 registry = ModuleRegistry(settings=settings)
 registry.load()
 
-API_VERSION = "0.6.0"
+API_VERSION = "0.6.1"
 API_SCHEMA_VERSION = "1.1"
 API_PLATFORM = "linux"
 API_MIN_INTEGRATION_VERSION = "0.3.0"
