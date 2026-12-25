@@ -1,6 +1,6 @@
 {
   "name": "HA4Linux Workstation API",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "slug": "ha4linux",
   "description": "API modular para monitorizar e interactuar con sistemas Linux desde Home Assistant.",
   "startup": "services",
@@ -30,6 +30,7 @@
     "sensors_services": false,
     "sensors_filesystem": true,
     "sensors_system_info": true,
+    "sensors_hardware": true,
     "sensors_app_policies": true,
     "system_updates_enabled": true,
     "system_updates_check_interval_sec": 86400,
@@ -83,6 +84,7 @@
     "sensors_services": "bool",
     "sensors_filesystem": "bool",
     "sensors_system_info": "bool",
+    "sensors_hardware": "bool",
     "sensors_app_policies": "bool",
     "system_updates_enabled": "bool",
     "system_updates_check_interval_sec": "int",

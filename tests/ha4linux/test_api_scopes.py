@@ -155,7 +155,7 @@ def test_legacy_token_keeps_full_access(api):
 def test_version_and_capabilities(api):
     client, _, cert = api
     version = get(client, "/v1/version", READ).json()
-    assert version["api_version"] == "0.6.0" and version["schema_version"] == "1.1"
+    assert version["api_version"] == "0.6.1" and version["schema_version"] == "1.1"
     assert version["platform"] == "linux"
     caps = get(client, "/v1/capabilities", READ).json()
     assert caps["auth"] == {"token": "reader", "scope": "read"}

@@ -1,6 +1,8 @@
-"""An agent 0.6.0 with plugins, tools and schema 1.1 creates exactly the same entities as before."""
+"""An agent 0.6.x (plugins, tools, schema 1.1; in 0.6.1 the hardware sensor and link details in network) creates
+exactly the same entities as before."""
 from __future__ import annotations
 
+import copy
 from contextlib import ExitStack
 from typing import Any
 from unittest.mock import patch
@@ -14,7 +16,17 @@ from custom_components.ha4linux.const import DOMAIN
 BASE_SENSORS = {
     "cpu_load": {"available": True, "data": {"load_1": 0.1, "load_5": 0.1, "load_15": 0.1, "cpu_count": 4}},
     "memory": {"available": True, "data": {"total_kb": 1000, "available_kb": 500, "used_kb": 500, "used_percent": 50}},
+    "network": {"available": True, "data": {"total_rx_bytes": 1, "total_tx_bytes": 1, "rx_kib_window": 0, "tx_kib_window": 0,
+                                            "window_seconds": 1, "aggregate_mode": "selected",
+                                            "selected_interfaces": ["eth0"], "interfaces": {"eth0": {
+                                                "rx_bytes": 1, "tx_bytes": 1, "rx_kib_window": 0, "tx_kib_window": 0}}}},
 }
+NETWORK_061 = {"mac": "52:54:00:aa:bb:cc", "state": "up",
+               "addresses": [{"family": "inet", "address": "192.0.2.7", "prefix": 24, "scope": "global"}]}
+HARDWARE = {"available": True, "data": {"cpu_model": "CPU", "cpu_count": 4, "vendor": "V", "product": "P", "board": "B",
+                                        "bios_version": "1", "boot_time": "2026-12-25T00:00:00+00:00", "disks_error": None,
+                                        "disks": [{"name": "sda", "size_bytes": 1, "model": "M", "serial": "S",
+                                                   "rotational": False, "transport": "sata", "type": "disk"}]}}
 PLUGINS = {
     "available": True,
     "data": {"status": "ok", "contract": 1, "plugins_total": 1, "plugins": [
@@ -30,20 +42,22 @@ def agent_patches(new_agent: bool):
     async def capabilities(client) -> dict[str, Any]:
         caps: dict[str, Any] = {"sensors": sorted(BASE_SENSORS), "actuators": []}
         if new_agent:
-            caps["sensors"] = sorted([*BASE_SENSORS, "plugins", "tools"])
+            caps["sensors"] = sorted([*BASE_SENSORS, "plugins", "tools", "hardware"])
             caps.update(actuators=["plugin_manager", "tool_manager"], platform="linux",
                         auth={"token": "legacy", "scope": "admin"}, tls={"enabled": True},
                         actuator_details={"plugin_manager": {"actions": ["status", "invoke"]}})
         return caps
 
     async def version(client):
-        return {"api_version": "0.6.0" if new_agent else "0.5.19",
+        return {"api_version": "0.6.1" if new_agent else "0.5.19",
                 "schema_version": "1.1" if new_agent else "1.0", "platform": "linux",
                 "min_integration_version": "0.3.0", "max_integration_version": "0.6.x"}
 
     async def sensors(client):
-        data = dict(BASE_SENSORS)
+        data = copy.deepcopy(BASE_SENSORS)
         if new_agent:
+            data["network"]["data"]["interfaces"]["eth0"].update(NETWORK_061)
+            data["hardware"] = HARDWARE
             data["plugins"] = PLUGINS
             data["tools"] = {"available": True, "data": {"status": "ok", "tools": []}}
         return data

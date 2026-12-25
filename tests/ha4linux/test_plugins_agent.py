@@ -315,7 +315,7 @@ def _registry(tmp_path, monkeypatch, config):
 
 
 BASE = {"modules": {name: {"enabled": False} for name in (
-    "cpu", "memory", "network", "raid", "virtualbox", "services", "filesystem", "system_info", "app_policies")},
+    "cpu", "memory", "network", "raid", "virtualbox", "services", "filesystem", "system_info", "hardware", "app_policies")},
     "actuators": {name: {"enabled": False} for name in ("session", "app_policy", "message", "virtualbox")}}
 
 

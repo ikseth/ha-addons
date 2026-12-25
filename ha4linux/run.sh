@@ -64,6 +64,7 @@ if bashio::fs.file_exists "${OPTIONS_FILE}"; then
   export HA4LINUX_SENSORS_SERVICES="$(bashio::config 'sensors_services')"
   export HA4LINUX_SENSORS_FILESYSTEM="$(bashio::config 'sensors_filesystem')"
   export HA4LINUX_SENSORS_SYSTEM_INFO="$(bashio::config 'sensors_system_info')"
+  export HA4LINUX_SENSORS_HARDWARE="$(bashio::config 'sensors_hardware')"
   export HA4LINUX_SENSORS_APP_POLICIES="$(bashio::config 'sensors_app_policies')"
   export HA4LINUX_SYSTEM_UPDATES_ENABLED="$(bashio::config 'system_updates_enabled')"
   export HA4LINUX_SYSTEM_UPDATES_CHECK_INTERVAL_SEC="$(bashio::config 'system_updates_check_interval_sec')"

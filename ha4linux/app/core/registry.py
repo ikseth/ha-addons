@@ -18,6 +18,7 @@ from app.sensors.app_policies import AppPoliciesSensor
 from app.sensors.base import Sensor
 from app.sensors.cpu_load import CpuLoadSensor
 from app.sensors.filesystem import FilesystemSensor
+from app.sensors.hardware import HardwareSensor
 from app.sensors.memory import MemorySensor
 from app.sensors.network import NetworkSensor
 from app.sensors.plugins import PluginsSensor
@@ -94,6 +95,9 @@ class ModuleRegistry:
                 updates_command_timeout_sec=self.settings.system_updates_command_timeout_sec,
                 updates_max_packages=self.settings.system_updates_max_packages,
             )
+
+        if self.settings.sensors_hardware:
+            self.sensors[HardwareSensor.id] = HardwareSensor()
 
         app_policy_actuator_enabled = (
             self.settings.actuator_app_policy and not self.settings.readonly_mode
