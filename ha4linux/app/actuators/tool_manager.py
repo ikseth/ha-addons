@@ -16,6 +16,11 @@ _HELPER_VERBS = {
     "disable_schedule": "disable-schedule",
     "logs": "logs",
 }
+# Views are read-only and orders have their own allowlist (``allowed_orders``), so neither is in ``allowed_actions``.
+_ORDER_VERBS = {"order": "order", "simulate_order": "simulate-order"}
+_READ_ACTIONS = {"status", "logs", "view"}
+_VALUE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@+-]{0,127}")
+MAX_ARGUMENTS = 3
 DEFAULT_LOG_LINES = 50
 
 
@@ -52,20 +57,31 @@ class ToolManagerActuator(Actuator):
 
     def describe(self) -> dict[str, Any]:
         return {
-            "actions": ["status", *self.allowed_actions],
+            "actions": ["status", "view", *_ORDER_VERBS, *self.allowed_actions],
             "allowed_actions": list(self.allowed_actions),
             "logs_max_lines": self.logs_max_lines,
             "logs_max_bytes": self.logs_max_bytes,
-            "params": {"tool": "tool name", "task": "task name", "lines": "logs only"},
+            "params": {
+                "tool": "tool name",
+                "task": "task name",
+                "lines": "logs only",
+                "view": "view only",
+                "order": "order and simulate_order only",
+                "arguments": "order and simulate_order only: {name: value}",
+            },
         }
 
     def required_scope(self, action: str, params: dict[str, Any]) -> str:
-        return "read" if str(action).strip().lower() in {"status", "logs"} else "action"
+        return "read" if str(action).strip().lower() in _READ_ACTIONS else "action"
 
     def execute(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
         action_key = str(action).strip().lower()
         if action_key == "status":
             return self._status(params)
+        if action_key == "view":
+            return self._view(params)
+        if action_key in _ORDER_VERBS:
+            return self._order(action_key, params)
         if action_key not in ALL_ACTIONS:
             return _error("unknown_action", f"Unknown action '{action}'")
         if action_key not in self.allowed_actions:
@@ -100,10 +116,49 @@ class ToolManagerActuator(Actuator):
                 return _error("invalid_argument", "Invalid tool name")
         return {"action": "status", **self.client.fresh_inventory(tool)}
 
+    def _view(self, params: dict[str, Any]) -> dict[str, Any]:
+        tool = self._name(params, "tool")
+        view = self._name(params, "view")
+        if tool is None or view is None:
+            return _error("invalid_argument", "Parameters 'tool' and 'view' are required")
+        return {"action": "view", "tool": tool, "view": view, **self.client.run_helper("view", tool, view)}
+
+    def _order(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
+        tool = self._name(params, "tool")
+        order = self._name(params, "order")
+        if tool is None or order is None:
+            return _error("invalid_argument", "Parameters 'tool' and 'order' are required")
+        pairs = self._arguments(params.get("arguments"))
+        if pairs is None:
+            return _error(
+                "invalid_argument",
+                f"Parameter 'arguments' must be an object with at most {MAX_ARGUMENTS} names and simple values",
+            )
+        result = self.client.run_helper(_ORDER_VERBS[action], tool, order, *pairs)
+        if result.get("ok"):
+            self.client.invalidate()
+        return {"action": action, "tool": tool, "order": order, **result}
+
+    @staticmethod
+    def _arguments(raw: Any) -> list[str] | None:
+        """``{"date": "2026-01-31"}`` -> ``["date=2026-01-31"]``; None if anything is not a simple value."""
+        if raw is None:
+            return []
+        if not isinstance(raw, dict) or len(raw) > MAX_ARGUMENTS:
+            return None
+        pairs: list[str] = []
+        for name, value in raw.items():
+            if isinstance(value, int) and not isinstance(value, bool):
+                value = str(value)
+            if not _NAME_RE.fullmatch(name) or not isinstance(value, str) or not _VALUE_RE.fullmatch(value):
+                return None
+            pairs.append(f"{name}={value}")
+        return pairs
+
     @staticmethod
     def _name(params: dict[str, Any], key: str) -> str | None:
         value = params.get(key)
-        if not isinstance(value, str) or not _NAME_RE.match(value):
+        if not isinstance(value, str) or not _NAME_RE.fullmatch(value):
             return None
         return value
 

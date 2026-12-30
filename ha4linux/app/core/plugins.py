@@ -62,6 +62,21 @@ def tool_task_status(task: dict[str, Any]) -> str:
     return "check"
 
 
+def service_status(service: dict[str, Any]) -> str:
+    """Common state of a permanent service of a tool."""
+    if not service.get("valid", True):
+        return "error"
+    unit = service.get("service") or {}
+    state = unit.get("active_state")
+    if not unit.get("exists"):
+        return "down"
+    if state == "failed":
+        return "fail"
+    if state == "active":
+        return "up"
+    return "check" if state in {"activating", "reloading", "deactivating"} else "down"
+
+
 def _scalar_metrics(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return {}
@@ -70,6 +85,11 @@ def _scalar_metrics(raw: Any) -> dict[str, Any]:
         for key, value in list(raw.items())[:50]
         if value is None or isinstance(value, (bool, int, float)) or (isinstance(value, str) and len(value) <= 512)
     }
+
+
+def _confirmation(item: dict[str, Any]) -> dict[str, Any]:
+    """What a client must do or say before asking for a task or an order."""
+    return {"simulate_first": bool(item.get("simulate_first")), "notice": item.get("notice")}
 
 
 def tool_as_plugin(tool: dict[str, Any], refreshed_at: Optional[str], allowed_verbs: list[str]) -> dict[str, Any]:
@@ -107,8 +127,39 @@ def tool_as_plugin(tool: dict[str, Any], refreshed_at: Optional[str], allowed_ve
                     "simulable": simulable if verb == "run" else False,
                     "timeout": None,
                     "allowed": allowed,
+                    **(_confirmation(task) if verb == "run" else {}),
                 }
             )
+    for service in tool.get("services", []):
+        readings.append(
+            {
+                "sensor": "service",
+                "instance": service.get("name"),
+                "status": service_status(service),
+                "value": (service.get("service") or {}).get("active_state"),
+                "unit": None,
+                "summary": service.get("error") or service.get("description") or None,
+                "metrics": {},
+            }
+        )
+    for order in tool.get("orders", []):
+        if not order.get("valid", True):
+            continue
+        actions.append(
+            {
+                "name": f"{order['name']}.order",
+                "description": order.get("description") or "",
+                "modifies": bool(order.get("modifies", True)),
+                "simulable": order.get("simulation") in {"full", "partial"},
+                "timeout": None,
+                "allowed": bool(order.get("allowed")),
+                "arguments": order.get("arguments") or [],
+                **_confirmation(order),
+            }
+        )
+    sensors = [{"name": "task", "description": "last result of each task", "unit": None}]
+    if tool.get("services"):
+        sensors.append({"name": "service", "description": "state of each permanent service", "unit": None})
     return {
         "name": tool.get("name"),
         "kind": "tool",
@@ -118,8 +169,9 @@ def tool_as_plugin(tool: dict[str, Any], refreshed_at: Optional[str], allowed_ve
         "privileged": True,
         "privileged_allowed": True,
         "collect": None,
-        "sensors": [{"name": "task", "description": "last result of each task", "unit": None}],
+        "sensors": sensors,
         "actions": actions,
+        "views": tool.get("views") or [],
         "status": "ok",
         "error": None,
         "collected_at": refreshed_at,

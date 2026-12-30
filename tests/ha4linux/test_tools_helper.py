@@ -338,3 +338,257 @@ def test_parse_exec_start_argv(env):
     value = "{ path=/x/bin/demo ; argv[]=/x/bin/demo ejecutar scan ; ignore_errors=no }"
     assert env.helper.parse_exec_start_argv(value) == ["/x/bin/demo", "ejecutar", "scan"]
     assert env.helper.parse_exec_start_argv("") is None
+
+
+# ------------------------------------------------------- views, orders and services
+
+EXTRAS = """\
+vistas:
+  - nombre: batches
+    descripcion: what can be undone
+  - nombre: pending
+servicios:
+  - nombre: web
+    descripcion: web page
+    unidad: demo-web.service
+  - nombre: engine
+    servicio: demo.service
+  - nombre: stolen
+    servicio: sshd.service
+ordenes:
+  - nombre: undo
+    descripcion: puts a batch back
+    argumentos:
+      - {nombre: batch, tipo: fila, vista: batches}
+    modifica: true
+    simulable: true
+    simular_antes: true
+    aviso: moves files
+    duracion_max: 2h
+  - nombre: tune
+    argumentos:
+      - {nombre: mode, tipo: opcion, valores: [fast, slow]}
+      - {nombre: level, tipo: numero, minimo: 1, maximo: 9}
+    modifica: true
+  - nombre: console-only
+    descripcion: documented, but not requestable
+  - nombre: scan
+    modifica: true
+  - nombre: web
+    modifica: true
+  - nombre: blind
+    modifica: true
+    simular_antes: true
+  - nombre: lost
+    modifica: true
+    argumentos: [{nombre: x, tipo: fila, vista: nope}]
+  - nombre: free
+    modifica: true
+    argumentos: [{nombre: x, tipo: texto}]
+  - nombre: spaced
+    modifica: true
+    argumentos: [{nombre: x, tipo: opcion, valores: ["a b"]}]
+"""
+BATCHES = {
+    "formato": 1,
+    "filas": [
+        {"id": "2026-01-31", "ordenes": ["undo"]},
+        {"id": "2026-01-30", "ordenes": []},
+        {"id": "2026-01-29"},
+        "junk",
+    ],
+}
+
+
+@pytest.fixture
+def full(env, monkeypatch):
+    """The demo tool with views, orders and permanent services, owned by the user running the tests."""
+    (env.root / "herramienta.yaml").write_text(MANIFEST + EXTRAS, encoding="utf-8")
+    for path in (env.root.parent, env.root, env.root / "bin", env.root / "bin" / "demo", env.root / "herramienta.yaml"):
+        path.chmod(0o755)
+    monkeypatch.setattr(env.helper, "TRUSTED_UID", os.getuid())
+    monkeypatch.setattr(env.helper, "PARENTS_STOP", env.root.parent)
+    env.views = env.helper.STATE_ROOT / "demo" / "vistas"
+    env.views.mkdir()
+    (env.views / "batches.json").write_text(json.dumps(BATCHES), encoding="utf-8")
+    env.policy = env.write_config(actuator={"allowed_orders": {"demo": ["undo", "tune"], "other": ["undo"]}})
+    return env
+
+
+def refused(env, argv, policy=None):
+    with pytest.raises(env.helper.HelperError) as exc:
+        env.helper.dispatch(argv, policy or env.policy)
+    assert not any(os.path.basename(call[0]) == "systemd-run" for call in env.systemd.calls)
+    return exc.value.code
+
+
+def test_inventory_publishes_views_orders_and_services(full):
+    full.systemd.set("demo-web.service", ActiveState="active")
+    full.systemd.set("demo-undo-simular.service", ActiveState="activating")
+    state = {"formato": 1, "resultado": "ok", "simulado": True, "argumentos": {"batch": "2026-01-31"}}
+    (full.helper.STATE_ROOT / "demo" / "estado" / "undo.json").write_text(json.dumps(state), encoding="utf-8")
+    data = full.helper.inventory(full.policy)
+    tool = data["tools"][0]
+    assert tool["views"] == [{"name": "batches", "description": "what can be undone"},
+                             {"name": "pending", "description": ""}]
+    orders = {order["name"]: order for order in tool["orders"]}
+    undo = orders["undo"]
+    assert undo["valid"] and undo["allowed"] and undo["simulate_first"] and undo["notice"] == "moves files"
+    assert undo["arguments"] == [{"name": "batch", "description": "", "type": "row", "view": "batches"}]
+    assert undo["state"] == state and undo["simulation_running"] and not undo["running"]
+    assert "console-only" not in orders
+    assert orders["tune"]["valid"] and orders["tune"]["simulation"] == "none"
+    for name in ("scan", "web", "blind", "lost", "free", "spaced"):
+        assert not orders[name]["valid"] and orders[name]["error"] and not orders[name]["allowed"], name
+    services = {service["name"]: service for service in tool["services"]}
+    assert services["web"]["service"]["active_state"] == "active"
+    assert services["engine"]["service"]["exists"] is False
+    assert not services["stolen"]["valid"] and services["stolen"]["service"] is None
+    queried = [unit for call in full.systemd.calls if call[1] == "show" for unit in call[call.index("--") + 1:]]
+    assert "sshd.service" not in queried
+    assert data["policy"]["allowed_orders"] == {"demo": ["undo", "tune"]}
+    assert data["tasks_total"] == 3
+
+
+def test_tasks_can_ask_for_a_simulation_first(full):
+    text = MANIFEST.replace(
+        "    simulable: true\n", "    simulable: true\n    simular_antes: true\n    aviso: careful\n"
+    )
+    manifest = full.root / "herramienta.yaml"
+    manifest.write_text(text.replace("simulable: false", "simulable: false\n    simular_antes: true"), encoding="utf-8")
+    tasks = {task["name"]: task for task in full.helper.parse_manifest("demo", manifest)["tasks"]}
+    assert tasks["scan"]["simulate_first"] and tasks["scan"]["notice"] == "careful" and tasks["scan"]["valid"]
+    assert not tasks["clean"]["simulate_first"] and tasks["clean"]["notice"] is None
+    assert not tasks["report"]["valid"]
+
+
+def test_view_is_read(full):
+    result = full.helper.dispatch(["view", "demo", "batches"], full.policy)
+    assert result["ok"] and result["data"] == BATCHES and result["modified_at"].endswith("+00:00")
+    only_sensor = full.write_config(actuator={"enabled": False})
+    assert full.helper.dispatch(["view", "demo", "batches"], only_sensor)["ok"]
+
+
+def test_view_rejections(full, tmp_path):
+    assert refused(full, ["view", "demo", "pending"]) == "view_not_ready"
+    assert refused(full, ["view", "demo", "ghost"]) == "view_not_found"
+    assert refused(full, ["view", "demo", "../estado/scan"]) == "invalid_argument"
+    assert refused(full, ["view", "demo"]) == "invalid_argument"
+    assert refused(full, ["view", "other", "batches"]) == "tool_not_allowed"
+    closed = full.write_config(module={"enabled": False}, actuator={"enabled": False})
+    assert refused(full, ["view", "demo", "batches"], closed) == "disabled"
+
+    target = full.views / "batches.json"
+    for content in ("{broken", "[]", '{"formato": 2, "filas": []}', '{"formato": 1}', "[" * 200000):
+        target.write_text(content, encoding="utf-8")
+        assert refused(full, ["view", "demo", "batches"]) == "view_invalid"
+    target.write_text(json.dumps({"formato": 1, "filas": [], "x": "y" * full.helper.MAX_VIEW_BYTES}), "utf-8")
+    assert refused(full, ["view", "demo", "batches"]) == "view_too_large"
+
+
+def test_view_never_follows_links_nor_blocks(full, tmp_path):
+    secret = tmp_path / "secret"
+    secret.mkdir()
+    (secret / "batches.json").write_text(json.dumps(BATCHES), encoding="utf-8")
+    target = full.views / "batches.json"
+    target.unlink()
+    target.symlink_to(secret / "batches.json")
+    assert refused(full, ["view", "demo", "batches"]) == "view_invalid"
+    target.unlink()
+    os.mkfifo(target)
+    assert refused(full, ["view", "demo", "batches"]) == "view_invalid"
+    target.unlink()
+    full.views.rmdir()
+    full.views.symlink_to(secret)
+    assert refused(full, ["view", "demo", "batches"]) == "view_invalid"
+
+
+@pytest.mark.parametrize("simulate", [False, True])
+def test_order_runs_without_waiting(full, simulate):
+    verb, suffix = ("simulate-order", "-simular") if simulate else ("order", "")
+    result = full.helper.dispatch([verb, "demo", "undo", "batch=2026-01-31"], full.policy)
+    assert result["ok"] and result["simulated"] is simulate and result["unit"] == f"demo-undo{suffix}.service"
+    assert result["arguments"] == {"batch": "2026-01-31"}
+    command = full.systemd.calls[-1]
+    assert command[0] == "/usr/bin/systemd-run" and "--no-block" in command and "--collect" in command
+    assert f"--unit=demo-undo{suffix}.service" in command
+    assert "--property=TimeoutStartSec=2h" in command and "--property=SuccessExitStatus=75 76" in command
+    expected = [f"{full.root}/bin/demo", "undo", "2026-01-31"] + (["--simular"] if simulate else [])
+    assert command[command.index("--") + 1:] == expected
+
+
+def test_order_passes_values_in_the_declared_order(full):
+    result = full.helper.dispatch(["order", "demo", "tune", "level=9", "mode=slow"], full.policy)
+    assert result["ok"]
+    assert full.systemd.calls[-1][-3:] == ["tune", "slow", "9"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "code"),
+    [
+        (["order", "demo", "undo"], "invalid_argument"),
+        (["order", "demo", "undo", "2026-01-31"], "invalid_argument"),
+        (["order", "demo", "undo", "batch=2026-01-31", "batch=2026-01-31"], "invalid_argument"),
+        (["order", "demo", "undo", "batch=2026-01-31", "x=1"], "invalid_argument"),
+        (["order", "demo", "undo", "batch=--simular"], "invalid_argument"),
+        (["order", "demo", "undo", "batch=$(id)"], "invalid_argument"),
+        (["order", "demo", "undo", "batch=../../etc"], "invalid_argument"),
+        (["order", "demo", "undo", "batch=2026-01-31\n"], "invalid_argument"),
+        (["order", "demo", "undo", "batch="], "invalid_argument"),
+        (["order", "demo", "undo", "batch=2025-01-01"], "argument_not_allowed"),
+        (["order", "demo", "undo", "batch=2026-01-30"], "argument_not_allowed"),
+        (["order", "demo", "undo", "batch=2026-01-29"], "argument_not_allowed"),
+        (["order", "demo", "tune", "mode=other", "level=1"], "argument_not_allowed"),
+        (["order", "demo", "tune", "mode=fast", "level=0"], "argument_not_allowed"),
+        (["order", "demo", "tune", "mode=fast", "level=10"], "argument_not_allowed"),
+        (["order", "demo", "tune", "mode=fast", "level=01"], "argument_not_allowed"),
+        (["order", "demo", "tune", "mode=fast", "level=x"], "argument_not_allowed"),
+        (["simulate-order", "demo", "tune", "mode=fast", "level=1"], "not_simulable"),
+        (["order", "demo", "console-only"], "order_not_found"),
+        (["order", "demo", "scan"], "order_invalid"),
+        (["order", "demo", "ghost"], "order_not_found"),
+        (["order", "demo", "../x"], "invalid_argument"),
+        (["order", "other", "undo", "batch=2026-01-31"], "tool_not_allowed"),
+        (["order", "demo"], "invalid_argument"),
+        (["order", "demo", "undo", "a=1", "b=2", "c=3", "d=4"], "invalid_argument"),
+        (["run", "demo", "undo"], "task_not_found"),
+    ],
+)
+def test_order_rejections(full, argv, code):
+    assert refused(full, argv) == code
+
+
+def test_orders_are_closed_by_default(full):
+    argv = ["simulate-order", "demo", "undo", "batch=2026-01-31"]
+    assert refused(full, argv, full.write_config()) == "action_not_allowed"
+    for value in ("*", ["undo"], {"demo": ["*"]}, {"demo": ["tune"]}):
+        assert refused(full, argv, full.write_config(actuator={"allowed_orders": value})) == "action_not_allowed"
+    allowed = {"allowed_orders": {"demo": ["undo"]}}
+    assert refused(full, argv, full.write_config(actuator=allowed, readonly_mode=True)) == "disabled"
+    assert refused(full, argv, full.write_config(actuator={**allowed, "enabled": False})) == "disabled"
+
+
+@pytest.mark.parametrize("unit", ["demo-undo.service", "demo-undo-simular.service"])
+def test_order_busy(full, unit):
+    full.systemd.set(unit, ActiveState="activating")
+    assert refused(full, ["order", "demo", "undo", "batch=2026-01-31"]) == "busy"
+
+
+def test_order_needs_files_that_only_root_can_change(full, monkeypatch):
+    argv = ["order", "demo", "undo", "batch=2026-01-31"]
+    executable = full.root / "bin" / "demo"
+    for path in (executable, executable.parent, full.root, full.root / "herramienta.yaml"):
+        path.chmod(0o775)
+        assert refused(full, argv) == "insecure", path
+        path.chmod(0o755)
+    monkeypatch.setattr(full.helper, "TRUSTED_UID", os.getuid() + 1)
+    assert refused(full, argv) == "insecure"
+    monkeypatch.setattr(full.helper, "TRUSTED_UID", os.getuid())
+    real = full.root / "bin" / "real"
+    executable.rename(real)
+    executable.symlink_to(real)
+    assert refused(full, argv) == "insecure"
+    executable.unlink()
+    assert refused(full, argv) == "insecure"
+    real.rename(executable)
+    assert full.helper.dispatch(argv, full.policy)["ok"]

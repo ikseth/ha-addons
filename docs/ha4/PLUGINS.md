@@ -3,7 +3,8 @@
 Documento común de los agentes ha4 (`ha4linux`, `ha4win` y los que vengan). Define cómo un servicio enseña
 a su agente lo que hay que vigilar y lo que se puede hacer con él **sin cambiar el código del agente**.
 
-- **Implementado en:** ha4linux 0.6.0 ([detalles](#implementación-en-ha4linux)).
+- **Implementado en:** ha4linux 0.6.0 ([detalles](#implementación-en-ha4linux)). Las vistas, las órdenes y los
+  servicios permanentes de las herramientas (sección 9), desde 0.7.0.
 - **Especificado para:** ha4win ([qué tiene que hacer](#especificación-para-ha4win)), pendiente de implementar.
 
 ## 1. Idea
@@ -235,7 +236,7 @@ El mismo contenido, más `enabled`. Con los plugins desactivados devuelve
 | Acción | Cuerpo | Alcance (sección 11) | Qué hace |
 |---|---|---|---|
 | `status` | `{}` o `{"plugin": "x", "refresh": true}` | `read` | la vista; con `refresh`, lee el plugin `exec` en el momento |
-| `invoke` | `{"plugin": "x", "action": "y", "simulate": false}` | `action` (`read` para `<tarea>.logs`) | ejecuta una acción declarada y permitida |
+| `invoke` | `{"plugin": "x", "action": "y", "simulate": false}` | `action` (`read` para `<tarea>.logs` y `<vista>.view`) | ejecuta una acción declarada y permitida |
 
 Respuesta de `invoke` en un plugin `exec`:
 
@@ -264,6 +265,7 @@ Códigos de error (`code`) de los plugins y de `invoke`:
 | `action_not_allowed` / `action_not_found` | la acción no está en la lista blanca o el plugin no la declara |
 | `not_simulable` | la acción no admite simulación |
 | `invalid_argument` | nombres no válidos o parámetros que el contrato no admite |
+| `argument_not_allowed` | una orden de una herramienta con un valor fuera de su lista, su rango o su vista |
 | `not_found` / `invalid_name` | la carpeta del plugin no existe o su nombre no es válido |
 | `manifest_invalid` | manifiesto ilegible o que no cumple la sección 3 |
 | `insecure` | dueño, permisos, enlaces o setuid incorrectos (sección 7) |
@@ -296,7 +298,16 @@ Las herramientas con `herramienta.yaml` (servicios con tareas programadas por sy
 - **Acciones `<tarea>.run`, `<tarea>.enable_schedule`, `<tarea>.disable_schedule` y `<tarea>.logs`.**
   `<tarea>.run` con `simulate: true` es la simulación de la herramienta. `<tarea>.logs` admite `lines` y solo
   necesita alcance `read`.
-- **Las controla el mismo código y la misma política que en 0.5.19.** El sensor `tools` y el actuador
+- **Vistas** (0.7.0): el plugin lleva `views` (`name`, `description`). `<vista>.view` devuelve en `data` el JSON que
+  escribe la herramienta, y solo necesita alcance `read`.
+- **Órdenes** (0.7.0): una acción `<orden>.order` por cada orden que se puede pedir, con `arguments` (lo que admite).
+  Se piden con `"arguments": {"<nombre>": "<valor>"}` y siempre con alcance `action`, también simuladas. `allowed` es
+  `false` mientras el administrador no la permita en `actuators.tools.allowed_orders`.
+- **`simulate_first` y `notice`** (0.7.0), en `<tarea>.run` y `<orden>.order`: si el cliente tiene que exigir una
+  simulación previa, y una frase para su pregunta de confirmación. El agente los publica y no los impone.
+- **Servicios permanentes** (0.7.0): un sensor `service` con una lectura por servicio (`instance` = su nombre) y
+  estado `up`, `check`, `fail` o `down`. `value` es el estado en systemd. No tienen acciones.
+- **Las tareas las controla el mismo código y la misma política que en 0.5.19.** El sensor `tools` y el actuador
   `tool_manager` siguen igual, como vista de compatibilidad.
 - Si un plugin `exec` y una herramienta se llaman igual, gana el `exec` y la herramienta sale en `invalid` con
   `name_conflict`.
@@ -324,7 +335,7 @@ Cada token tiene un alcance. Cada alcance incluye al anterior:
 
 | Alcance | Qué permite |
 |---|---|
-| `read` | Todos los `GET` (`/v1/version`, `/v1/capabilities`, `/v1/sensors`, `/v1/plugins`, `/v1/update/status`). Las acciones `status` de cualquier actuador. `logs` de `tool_manager` y `<tarea>.logs` de `plugin_manager` |
+| `read` | Todos los `GET` (`/v1/version`, `/v1/capabilities`, `/v1/sensors`, `/v1/plugins`, `/v1/update/status`). Las acciones `status` de cualquier actuador. `logs` y `view` de `tool_manager`; `<tarea>.logs` y `<vista>.view` de `plugin_manager` |
 | `action` | Además, el resto de acciones de los actuadores (`POST /v1/actuators/...`) |
 | `admin` | Además, `POST /v1/update/check`, `/v1/update/apply` y `/v1/update/rollback` |
 
@@ -359,7 +370,9 @@ Cada token tiene un alcance. Cada alcance incluye al anterior:
 - **Contrato de plugins:** `contract: 1` en el manifiesto, en la salida de `collect` y en la vista. Añadir campos
   opcionales no cambia el número; cambiar el sentido de uno, sí.
 - **API `v1`:** ha4linux 0.6.0 pasa a `schema_version` `1.1` y publica `platform: "linux"`, como ya hacía ha4win.
-  Solo se añaden campos y rutas.
+  ha4linux 0.7.0, a `1.2`. Solo se añaden campos, acciones y rutas.
+- **Qué admite un agente** se ve en `api_version` y `schema_version`, en `GET /v1/version` y, desde 0.7.0, también en
+  `GET /v1/capabilities`.
 - **Home Assistant:** la integración no crea entidades para `plugins` ni `plugin_manager` (los ignora, como
   `tools`). Las entidades de plugins en HA son una mejora aparte.
 
@@ -409,7 +422,7 @@ el agente.
 - `modules.plugins.inventory_sec`: cada cuánto se relee la carpeta de plugins (30 s a 1 d).
 - `actuators.plugins.enabled`: publica `plugin_manager`. `readonly_mode: true` lo desactiva.
 - `actuators.plugins.allowed_actions`: por plugin, las acciones que se pueden ejecutar. Para las herramientas
-  manda `actuators.tools.allowed_actions`.
+  mandan `actuators.tools.allowed_actions` y `actuators.tools.allowed_orders`.
 
 **El componente privilegiado lee la política solo de este fichero.** Las variables `HA4LINUX_SENSORS_PLUGINS` y
 `HA4LINUX_ACTUATOR_PLUGINS` solo pueden apagar la parte del agente.
@@ -474,6 +487,6 @@ Implementación pendiente: apuntada como mejora.
 - **ha4win:** implementar esta especificación.
 - **Adaptador de los sensores del cyclops original:** formato `nombre:ESTADO valor@` en la última línea, como un
   tipo de plugin `legacy`.
-- **Acciones con parámetros cerrados:** listas de valores o enteros con rango.
+- **Acciones `exec` con parámetros cerrados,** como los de las órdenes de las herramientas.
 - **Entidades de plugins en Home Assistant.**
 - **Firmas de plugins:** sumas o firmas declaradas, comprobadas por el agente.

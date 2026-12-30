@@ -137,7 +137,8 @@ def test_actuator_rejects_before_helper(action, params, code):
 def test_actuator_respects_allowed_actions():
     manager, client = actuator(actions=["logs"])
     assert manager.execute("run", {"tool": "demo", "task": "scan"})["code"] == "action_not_allowed"
-    assert manager.describe()["actions"] == ["status", "logs"]
+    assert manager.describe()["actions"] == ["status", "view", "order", "simulate_order", "logs"]
+    assert manager.describe()["allowed_actions"] == ["logs"]
     with pytest.raises(ValueError):
         ToolManagerActuator(client, ["run", "shell"], 200, 65536)
 
@@ -160,6 +161,44 @@ def test_actuator_forwards_only_names(action, extra, args):
     assert client.run_helper.calls == [args]
     assert result["ok"] is True and result["action"] == action
     assert invalidate.called == (action != "logs")
+
+
+def test_actuator_forwards_views_and_orders():
+    manager, client = actuator(actions=["logs"])
+    with patch.object(client, "invalidate") as invalidate:
+        result = manager.execute("view", {"tool": "demo", "view": "batches"})
+        assert result["ok"] and result["action"] == "view" and not invalidate.called
+        arguments = {"batch": "2026-01-31", "level": 3}
+        result = manager.execute("order", {"tool": "demo", "order": "undo", "arguments": arguments})
+        assert result["ok"] and result["action"] == "order" and result["order"] == "undo" and invalidate.called
+        assert manager.execute("simulate_order", {"tool": "demo", "order": "undo"})["action"] == "simulate_order"
+    assert client.run_helper.calls == [
+        ("view", "demo", "batches"),
+        ("order", "demo", "undo", "batch=2026-01-31", "level=3"),
+        ("simulate-order", "demo", "undo"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("action", "params"),
+    [
+        ("view", {"tool": "demo"}),
+        ("view", {"tool": "demo", "view": "../x"}),
+        ("view", {"tool": "demo", "view": "batches\n"}),
+        ("order", {"tool": "demo"}),
+        ("order", {"tool": "demo", "order": "undo", "arguments": ["x"]}),
+        ("order", {"tool": "demo", "order": "undo", "arguments": {"batch": "--simular"}}),
+        ("order", {"tool": "demo", "order": "undo", "arguments": {"batch": "a b"}}),
+        ("order", {"tool": "demo", "order": "undo", "arguments": {"batch": True}}),
+        ("order", {"tool": "demo", "order": "undo", "arguments": {"batch": -1}}),
+        ("order", {"tool": "demo", "order": "undo", "arguments": {"batch=x": "1"}}),
+        ("order", {"tool": "demo", "order": "undo", "arguments": {"a": "1", "b": "1", "c": "1", "d": "1"}}),
+    ],
+)
+def test_actuator_rejects_bad_views_and_orders(action, params):
+    manager, client = actuator()
+    assert manager.execute(action, params)["code"] == "invalid_argument"
+    assert client.run_helper.calls == []
 
 
 def test_actuator_status_is_fresh():
