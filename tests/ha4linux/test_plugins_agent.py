@@ -13,7 +13,13 @@ HA4LINUX = Path(__file__).resolve().parents[2] / "ha4linux"
 sys.path.insert(0, str(HA4LINUX))
 from app.actuators.plugin_manager import PluginManagerActuator
 from app.actuators.tool_manager import ToolManagerActuator
-from app.core.plugins import PluginsClient, PluginsHelperUnavailable, tool_as_plugin, tool_task_status
+from app.core.plugins import (
+    PluginsClient,
+    PluginsHelperUnavailable,
+    service_status,
+    tool_as_plugin,
+    tool_task_status,
+)
 from app.core.tools import ToolsClient
 from app.sensors.plugins import PluginsSensor
 
@@ -169,6 +175,51 @@ def test_tool_as_plugin():
     assert not actions["aplicar.enable_schedule"]["allowed"]
 
 
+@pytest.mark.parametrize(
+    "service, status",
+    [
+        ({"service": {"exists": True, "active_state": "active"}}, "up"),
+        ({"service": {"exists": True, "active_state": "activating"}}, "check"),
+        ({"service": {"exists": True, "active_state": "inactive"}}, "down"),
+        ({"service": {"exists": True, "active_state": "failed"}}, "fail"),
+        ({"service": {"exists": False, "active_state": "inactive"}}, "down"),
+        ({"valid": False, "service": None}, "error"),
+    ],
+)
+def test_service_status(service, status):
+    assert service_status(service) == status
+
+
+def test_tool_views_orders_and_services_as_plugin():
+    argument = {"name": "batch", "description": "", "type": "row", "view": "batches"}
+    tool = {
+        "name": "dedup",
+        "tasks": [{"name": "aplicar", "simulation": "full", "modifies": True, "simulate_first": True, "notice": "moves"}],
+        "views": [{"name": "batches", "description": "what can be undone"}],
+        "orders": [
+            {"name": "undo", "simulation": "full", "modifies": True, "simulate_first": True, "notice": None,
+             "arguments": [argument], "valid": True, "allowed": True},
+            {"name": "bad", "valid": False, "error": "x"},
+        ],
+        "services": [{"name": "web", "description": "page", "valid": True, "error": None,
+                      "service": {"exists": True, "active_state": "active"}}],
+    }
+    plugin = tool_as_plugin(tool, "t", ["run"])
+    assert plugin["views"] == tool["views"]
+    assert [s["name"] for s in plugin["sensors"]] == ["task", "service"]
+    reading = next(r for r in plugin["readings"] if r["sensor"] == "service")
+    assert (reading["instance"], reading["status"], reading["value"]) == ("web", "up", "active")
+    actions = {a["name"]: a for a in plugin["actions"]}
+    assert actions["aplicar.run"]["simulate_first"] is True and actions["aplicar.run"]["notice"] == "moves"
+    assert "simulate_first" not in actions["aplicar.logs"]
+    assert actions["undo.order"] == {
+        "name": "undo.order", "description": "", "modifies": True, "simulable": True, "timeout": None, "allowed": True,
+        "arguments": [argument], "simulate_first": True, "notice": None,
+    }
+    assert "bad.order" not in actions
+    assert tool_as_plugin({"name": "old", "tasks": []}, "t", [])["views"] == []
+
+
 def test_view_includes_tools_and_name_conflicts():
     tools = json.loads(json.dumps(TOOLS))
     tools["tools"].append({"name": "demo", "tasks": []})
@@ -224,6 +275,12 @@ def test_actuator_scopes():
     assert actuator.required_scope("invoke", {"action": "aplicar.logs"}) == "read"
     assert actuator.required_scope("invoke", {"action": "aplicar.run"}) == "action"
     assert actuator.required_scope("invoke", {"action": "poke"}) == "action"
+    assert actuator.required_scope("invoke", {"action": "batches.view"}) == "read"
+    assert actuator.required_scope("invoke", {"action": "undo.order", "simulate": True}) == "action"
+    assert actuator.required_scope("invoke", {"action": "view"}) == "action"
+    assert ToolManagerActuator.required_scope(None, "view", {}) == "read"
+    assert ToolManagerActuator.required_scope(None, "order", {}) == "action"
+    assert ToolManagerActuator.required_scope(None, "simulate_order", {}) == "action"
     assert actuator.required_scope("bogus", {}) == "action"
     assert ToolManagerActuator.required_scope(None, "logs", {}) == "read"
     assert ToolManagerActuator.required_scope(None, "run", {}) == "action"
@@ -255,6 +312,29 @@ def test_actuator_invoke_tool_routes_to_tool_manager():
     assert actuator.execute("invoke", {"plugin": "dedup", "action": "aplicar.rm"})["code"] == "action_not_found"
 
 
+def test_actuator_invoke_views_and_orders():
+    actuator, _, tool_manager = make_actuator()
+    tool_manager.execute = lambda action, params: (tool_manager.calls.append((action, params)) or
+                                                    {"ok": True, "action": action, "tool": "dedup"})
+    result = actuator.execute("invoke", {"plugin": "dedup", "action": "batches.view"})
+    assert result["ok"] and result["tool_action"] == "view" and result["simulated"] is False
+    undo = {"plugin": "dedup", "action": "undo.order", "arguments": {"batch": "2026-01-31"}}
+    assert actuator.execute("invoke", undo)["tool_action"] == "order"
+    result = actuator.execute("invoke", {**undo, "simulate": True})
+    assert result["tool_action"] == "simulate_order" and result["simulated"] is True
+    order = {"tool": "dedup", "order": "undo", "arguments": {"batch": "2026-01-31"}}
+    assert tool_manager.calls == [
+        ("view", {"tool": "dedup", "view": "batches"}), ("order", order), ("simulate_order", order),
+    ]
+    for params, code in (
+        ({"action": "batches.view", "simulate": True}, "not_simulable"),
+        ({"action": "batches.view", "arguments": {}}, "invalid_argument"),
+        ({"action": "aplicar.run", "arguments": {"x": "1"}}, "invalid_argument"),
+    ):
+        assert actuator.execute("invoke", {"plugin": "dedup", **params})["code"] == code
+    assert len(tool_manager.calls) == 3
+
+
 @pytest.mark.parametrize(
     "params, code",
     [
@@ -263,6 +343,7 @@ def test_actuator_invoke_tool_routes_to_tool_manager():
         ({"plugin": "demo", "action": "poke", "simulate": "yes"}, "invalid_argument"),
         ({"plugin": "demo", "action": "poke", "cmd": "rm -rf /"}, "invalid_argument"),
         ({"plugin": "demo", "action": "poke", "lines": 3}, "invalid_argument"),
+        ({"plugin": "demo", "action": "poke", "arguments": {"x": "1"}}, "invalid_argument"),
         ({"plugin": "ghost", "action": "poke"}, "plugin_not_found"),
     ],
 )

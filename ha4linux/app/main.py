@@ -22,8 +22,8 @@ settings = Settings()
 registry = ModuleRegistry(settings=settings)
 registry.load()
 
-API_VERSION = "0.6.1"
-API_SCHEMA_VERSION = "1.1"
+API_VERSION = "0.7.0"
+API_SCHEMA_VERSION = "1.2"
 API_PLATFORM = "linux"
 API_MIN_INTEGRATION_VERSION = "0.3.0"
 API_MAX_INTEGRATION_VERSION = "0.6.x"
@@ -84,15 +84,21 @@ def audit_actuator_action(
     result: dict[str, Any],
     token_name: str = "-",
 ) -> None:
-    """Log who ran which action and the outcome; never the free-form parameters."""
+    """Log who ran which action and the outcome; never the free-form parameters.
+
+    The arguments of an order are closed: they are logged only as the helper resolved them.
+    """
     target = ""
     if actuator_id == "tool_manager":
-        target = f" tool={params.get('tool')!r} task={params.get('task')!r}"
+        name = "view" if action == "view" else "order" if action in {"order", "simulate_order"} else "task"
+        target = f" tool={params.get('tool')!r} {name}={params.get(name)!r}"
     elif actuator_id == "plugin_manager":
         target = (
             f" plugin={params.get('plugin')!r} plugin_action={params.get('action')!r}"
             f" simulate={params.get('simulate') is True}"
         )
+    if result.get("ok") and isinstance(result.get("arguments"), dict):
+        target += f" arguments={result['arguments']!r}"
     AUDIT_LOGGER.info(
         "actuator=%s action=%s client=%s token=%s%s ok=%s code=%s",
         actuator_id,
@@ -148,6 +154,8 @@ def health() -> dict[str, str]:
 @app.get("/v1/capabilities")
 def capabilities(principal: Principal = Depends(require_read)) -> dict[str, Any]:
     return {
+        "api_version": API_VERSION,
+        "schema_version": API_SCHEMA_VERSION,
         "transport": "https" if settings.tls_enabled else "http",
         "platform": API_PLATFORM,
         "auth": {"token": principal.name, "scope": principal.scope},

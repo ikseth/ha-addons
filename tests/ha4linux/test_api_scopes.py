@@ -155,9 +155,10 @@ def test_legacy_token_keeps_full_access(api):
 def test_version_and_capabilities(api):
     client, _, cert = api
     version = get(client, "/v1/version", READ).json()
-    assert version["api_version"] == "0.6.1" and version["schema_version"] == "1.1"
+    assert version["api_version"] == "0.7.0" and version["schema_version"] == "1.2"
     assert version["platform"] == "linux"
     caps = get(client, "/v1/capabilities", READ).json()
+    assert caps["api_version"] == "0.7.0" and caps["schema_version"] == "1.2"
     assert caps["auth"] == {"token": "reader", "scope": "read"}
     assert caps["platform"] == "linux" and caps["plugins"] == {"contract": 1, "enabled": False}
     tls = caps["tls"]
@@ -167,6 +168,55 @@ def test_version_and_capabilities(api):
     assert tls["days_remaining"] in (9, 10) and tls["expiring"] is True
     plugins = get(client, "/v1/plugins", READ).json()
     assert plugins == {"enabled": False, "contract": 1, "plugins": [], "invalid": []}
+
+
+class FakeToolsClient:
+    def run_helper(self, verb, tool, name, *pairs):
+        if verb == "view":
+            return {"ok": True, "view": name, "data": {"formato": 1, "filas": []}}
+        if pairs != ("batch=2026-01-31",):
+            return {"ok": False, "code": "argument_not_allowed", "error": "x"}
+        return {"ok": True, "unit": "u", "arguments": {"batch": "2026-01-31"}}
+
+    def invalidate(self):
+        pass
+
+
+def test_views_need_read_and_orders_need_action(api, monkeypatch):
+    from app.actuators.plugin_manager import PluginManagerActuator
+    from app.actuators.tool_manager import ToolManagerActuator
+
+    client, main, _ = api
+
+    class NoExecPlugins:
+        def is_exec_plugin(self, name):
+            return False
+
+    tool_manager = ToolManagerActuator(FakeToolsClient(), [], 200, 65536)
+    monkeypatch.setitem(main.registry.actuators, "tool_manager", tool_manager)
+    monkeypatch.setitem(main.registry.actuators, "plugin_manager", PluginManagerActuator(NoExecPlugins(), tool_manager))
+    lines = []
+    monkeypatch.setattr(main.AUDIT_LOGGER, "info", lambda text, *args: lines.append(text % args))
+    invoke, direct = "/v1/actuators/plugin_manager/invoke", "/v1/actuators/tool_manager"
+    view = {"plugin": "demo", "action": "batches.view"}
+    order = {"plugin": "demo", "action": "undo.order", "arguments": {"batch": "2026-01-31"}}
+    named = {"tool": "demo", "order": "undo", "arguments": {"batch": "2026-01-31"}}
+
+    assert post(client, invoke, READ, view).json()["data"] == {"formato": 1, "filas": []}
+    assert post(client, f"{direct}/view", READ, {"tool": "demo", "view": "batches"}).json()["ok"]
+    for body in (order, {**order, "simulate": True}):
+        assert post(client, invoke, READ, body).status_code == 403
+        assert post(client, invoke, ACTION, body).json()["ok"]
+    for action in ("order", "simulate_order"):
+        assert post(client, f"{direct}/{action}", READ, named).status_code == 403
+        assert post(client, f"{direct}/{action}", ACTION, named).json()["ok"]
+    assert sum("arguments={'batch': '2026-01-31'}" in line for line in lines) == 4
+    assert any("tool='demo' order='undo'" in line for line in lines)
+
+    lines.clear()
+    bad = {**order, "arguments": {"batch": "secret-text"}}
+    assert post(client, invoke, ACTION, bad).json()["code"] == "argument_not_allowed"
+    assert "secret-text" not in "".join(lines) and "ok=False" in lines[-1]
 
 
 def test_audit_names_the_token(api):

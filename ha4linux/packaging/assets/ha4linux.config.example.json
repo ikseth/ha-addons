@@ -150,6 +150,7 @@
         "disable_schedule",
         "logs"
       ],
+      "allowed_orders": {},
       "logs_max_lines": 200,
       "logs_max_bytes": 65536
     },

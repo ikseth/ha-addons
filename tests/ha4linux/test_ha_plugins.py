@@ -1,5 +1,5 @@
-"""An agent 0.6.x (plugins, tools, schema 1.1; in 0.6.1 the hardware sensor and link details in network) creates
-exactly the same entities as before."""
+"""An agent 0.7.x (plugins, tools with views, orders and services, schema 1.2; since 0.6.1 the hardware sensor and link
+details in network) creates exactly the same entities as before."""
 from __future__ import annotations
 
 import copy
@@ -43,14 +43,14 @@ def agent_patches(new_agent: bool):
         caps: dict[str, Any] = {"sensors": sorted(BASE_SENSORS), "actuators": []}
         if new_agent:
             caps["sensors"] = sorted([*BASE_SENSORS, "plugins", "tools", "hardware"])
-            caps.update(actuators=["plugin_manager", "tool_manager"], platform="linux",
+            caps.update(api_version="0.7.0", schema_version="1.2", actuators=["plugin_manager", "tool_manager"], platform="linux",
                         auth={"token": "legacy", "scope": "admin"}, tls={"enabled": True},
                         actuator_details={"plugin_manager": {"actions": ["status", "invoke"]}})
         return caps
 
     async def version(client):
-        return {"api_version": "0.6.1" if new_agent else "0.5.19",
-                "schema_version": "1.1" if new_agent else "1.0", "platform": "linux",
+        return {"api_version": "0.7.0" if new_agent else "0.5.19",
+                "schema_version": "1.2" if new_agent else "1.0", "platform": "linux",
                 "min_integration_version": "0.3.0", "max_integration_version": "0.6.x"}
 
     async def sensors(client):
@@ -59,7 +59,10 @@ def agent_patches(new_agent: bool):
             data["network"]["data"]["interfaces"]["eth0"].update(NETWORK_061)
             data["hardware"] = HARDWARE
             data["plugins"] = PLUGINS
-            data["tools"] = {"available": True, "data": {"status": "ok", "tools": []}}
+            data["tools"] = {"available": True, "data": {"status": "ok", "tools": [
+                {"name": "demo", "tasks": [], "views": [{"name": "batches", "description": ""}],
+                 "orders": [{"name": "undo", "valid": True, "allowed": True, "arguments": []}],
+                 "services": [{"name": "web", "valid": True, "service": {"active_state": "active"}}]}]}}
         return data
 
     async def update_status(client):

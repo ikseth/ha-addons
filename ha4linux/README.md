@@ -4,7 +4,9 @@ Add-on modular para Home Assistant orientado a monitorizacion y control operativ
 
 ## Estado actual
 
-Version funcional `0.6.1` con:
+Version funcional `0.7.0` con:
+
+Changelog 0.7.0: vistas, ordenes y servicios permanentes de las herramientas. Una herramienta puede ensenar vistas (`<vista>.view`, un JSON que ella escribe; token `read`), admitir ordenes con argumentos cerrados (`<orden>.order`, token `action`) y publicar el estado de sus servicios permanentes (lecturas `service`). Las ordenes vienen cerradas: se permiten una a una en `actuators.tools.allowed_orders`, y el helper root comprueba que el ejecutable y sus carpetas solo los puede cambiar root. `simular_antes` y `aviso` en el manifiesto, para la confirmacion del cliente. `api_version` y `schema_version` (1.2) en `capabilities`. Home Assistant no cambia. Contrato en `docs/TOOLS.md` y `docs/ha4/PLUGINS.md`.
 
 Changelog 0.6.1: datos de inventario, sin privilegios y solo añadiendo campos. `network` da por interfaz `mac`, `state` y `addresses` (familia, direccion, prefijo y ambito, desde `ip -json address`; sin `ip`, la MAC y el estado salen de `/sys/class/net` y no hay `addresses`). Sensor nuevo `hardware` (activo por defecto, `modules.hardware.enabled`): modelo de CPU, fabricante, producto, placa y BIOS de `/sys/class/dmi/id` (sin numeros de serie del equipo), hora de arranque y discos fisicos con `lsblk` (modelo, tamaño, numero de serie, giratorio o no, transporte). Lo estatico se cachea 5 minutos. Lo que necesita root (modulos de memoria, SMART) queda fuera. Home Assistant no cambia.
 
@@ -28,7 +30,7 @@ La version 0.5.16 del agente se omite para alinear la numeracion con la integrac
 - Agente grafico opcional de bandeja (`ha4linux-tray`) para estado local y mensajes en sesiones KDE/LXDE compatibles.
 - Plugins (opcional y desactivado por defecto): sensor `plugins`, `GET /v1/plugins` y actuador `plugin_manager` (`status`, `invoke`). Contrato en `../docs/ha4/PLUGINS.md`.
 - Tokens por alcance (`read`, `action`, `admin`) ademas del token de siempre; ver `../docs/ha4/PLUGINS.md`, seccion 11.
-- Herramientas (opcional y desactivado por defecto): sensor `tools` y actuador `tool_manager` (`status`, `run`, `simulate`, `enable_schedule`, `disable_schedule`, `logs`). Ver `docs/TOOLS.md`.
+- Herramientas (opcional y desactivado por defecto): sensor `tools` y actuador `tool_manager` (`status`, `run`, `simulate`, `enable_schedule`, `disable_schedule`, `logs`, `view`, `order`, `simulate_order`). Ver `docs/TOOLS.md`.
 - Actuador de VirtualBox: `virtualbox_manager` (`status`, `start`, `acpi_shutdown`, `savestate`, con acciones peligrosas opt-in).
 - Robustez de VirtualBox: cache de estado, backoff exponencial y circuit breaker para evitar que un `VBoxManage` degradado arrastre el poll de HA.
 - Gestion remota de actualizaciones (opcional y desactivada por defecto): `/v1/update/*`.
@@ -161,7 +163,7 @@ template:
 - `POST /v1/actuators/virtualbox_manager/savestate`
 - `POST /v1/actuators/virtualbox_manager/poweroff`
 - `POST /v1/actuators/virtualbox_manager/reset`
-- `POST /v1/actuators/tool_manager/{status,run,simulate,enable_schedule,disable_schedule,logs}` (ver `docs/TOOLS.md`)
+- `POST /v1/actuators/tool_manager/{status,run,simulate,enable_schedule,disable_schedule,logs,view,order,simulate_order}` (ver `docs/TOOLS.md`)
 - `POST /v1/actuators/plugin_manager/{status,invoke}` (ver `../docs/ha4/PLUGINS.md`)
 
 `GET /v1/version` expone metadatos de version y rango de compatibilidad de la integracion HA:

@@ -39,7 +39,7 @@
 - `services`: estado de servicios `systemd` de una watchlist configurable.
 - `app_policies`: estado de politicas por aplicacion (running/violating/allowed).
 - `plugins`: lecturas de los plugins permitidos (contrato 1, `../../docs/ha4/PLUGINS.md`), incluidas las herramientas como tipo `tool`.
-- `tools`: herramientas permitidas (manifiesto `herramienta.yaml`), sus tareas, ultimo estado y programacion; cache refrescada en segundo plano.
+- `tools`: herramientas permitidas (manifiesto `herramienta.yaml`), sus tareas, ultimo estado y programacion, y desde 0.7.0 sus vistas, ordenes y servicios permanentes; cache refrescada en segundo plano.
 
 ### Actuadores
 
@@ -47,7 +47,7 @@
 - `app_policy`: `status`, `allow`, `block`, `enforce`, `reload` para control generico de apps.
 - `message_dispatcher`: `send` para mensajeria remota por `broadcast` y/o `x11`.
 - `plugin_manager`: `status`, `invoke` sobre las acciones declaradas y permitidas de los plugins.
-- `tool_manager`: `status`, `run`, `simulate`, `enable_schedule`, `disable_schedule`, `logs` sobre las tareas de las herramientas permitidas (ver `TOOLS.md`).
+- `tool_manager`: `status`, `run`, `simulate`, `enable_schedule`, `disable_schedule`, `logs` sobre las tareas de las herramientas permitidas; desde 0.7.0, `view`, `order` y `simulate_order` (ver `TOOLS.md`).
 - `virtualbox_manager`: acciones por VM (`start`, `acpi_shutdown`, `savestate`; `poweroff/reset` solo si se habilitan).
 
 ## Politicas de aplicaciones

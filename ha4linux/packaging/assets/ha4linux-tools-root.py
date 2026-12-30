@@ -6,10 +6,18 @@ manifest (``herramienta.yaml``), keep the state of each task in
 ``/var/lib/<tool>/estado/<task>.json`` and run each task through the systemd
 units ``<tool>-<task>.service`` and ``<tool>-<task>.timer``.
 
+A tool may also declare *views* (JSON documents it keeps in
+``/var/lib/<tool>/vistas/<view>.json``), *orders* (``<root>/bin/<tool> <order>
+<arguments>``, run on request) and permanent *services*, whose state is only read.
+
 Security model:
 
 - The agent calls this helper through ``sudo -n``. It only accepts a fixed verb,
-  a tool name, a task name and, for ``logs``, a number of lines.
+  a tool name, a task, view or order name and, for ``logs``, a number of lines.
+- Orders are off by default: each one is allowed by name in ``allowed_orders``.
+  Their arguments are closed (a row of a view, an option of a list or a bounded
+  number) and the executable must be writable only by root.
+- The path of a view is derived from its name, never read from the manifest.
 - The policy (enabled flags, allowed tools, search paths, allowed actions and
   limits) is read from the root-owned agent configuration file, never from the
   caller or from environment variables.
@@ -26,6 +34,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -44,9 +53,22 @@ HARD_LOGS_MAX_LINES = 2000
 HARD_LOGS_MAX_BYTES = 1048576
 MAX_MANIFEST_BYTES = 262144
 MAX_STATE_BYTES = 65536
+MAX_VIEW_BYTES = 1048576
+VIEWS_DIR = "vistas"
+SUPPORTED_VIEW_FORMATS = {1}
+MAX_ORDER_ARGUMENTS = 3
+MAX_OPTIONS = 50
+MAX_NUMBER = 999999999
+MAX_NOTICE_CHARS = 300
+DEFAULT_ORDER_DURATION = "1h"
+TRUSTED_UID = 0
+PARENTS_STOP = Path("/")
 SIMULATION_SUFFIX = "-simular"
 SUCCESS_EXIT_STATUS = "75 76"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+# Values that reach a command line: no spaces, slashes, "$", "%" nor a leading "-".
+VALUE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@+-]{0,127}")
+DURATION_RE = re.compile(r"[1-9]\d{0,4}(s|min|m|h|d)")
 RUNNING_STATES = {"active", "activating", "deactivating", "reloading"}
 UNIT_PROPERTIES = (
     "Id",
@@ -77,6 +99,9 @@ VERBS = {
     "enable-schedule": "enable_schedule",
     "disable-schedule": "disable_schedule",
     "logs": "logs",
+    "view": None,
+    "order": None,
+    "simulate-order": None,
 }
 
 
@@ -154,12 +179,22 @@ class Policy:
             self.allowed_actions = [
                 action for action in _as_list(configured_actions) if action in ALL_ACTIONS
             ]
+        # Closed by default: {"<tool>": ["<order>"]}. There is no "all orders" value.
+        orders = actuator.get("allowed_orders")
+        self.allowed_orders = {
+            tool: [name for name in _as_list(names) if NAME_RE.match(name)]
+            for tool, names in (orders.items() if isinstance(orders, dict) else ())
+            if tool in self.allowed_tools
+        }
         self.logs_max_lines = _as_int(
             actuator.get("logs_max_lines"), DEFAULT_LOGS_MAX_LINES, 1, HARD_LOGS_MAX_LINES
         )
         self.logs_max_bytes = _as_int(
             actuator.get("logs_max_bytes"), DEFAULT_LOGS_MAX_BYTES, 1024, HARD_LOGS_MAX_BYTES
         )
+
+    def order_allowed(self, tool: str, order: str) -> bool:
+        return self.actuator_enabled and order in self.allowed_orders.get(tool, [])
 
     def describe(self) -> dict[str, Any]:
         return {
@@ -169,6 +204,7 @@ class Policy:
             "allowed_tools": list(self.allowed_tools),
             "search_paths": list(self.search_paths),
             "allowed_actions": list(self.allowed_actions) if self.actuator_enabled else [],
+            "allowed_orders": dict(self.allowed_orders) if self.actuator_enabled else {},
             "logs_max_lines": self.logs_max_lines,
             "logs_max_bytes": self.logs_max_bytes,
         }
@@ -241,6 +277,128 @@ def _read_version(root: Path, manifest: dict[str, Any]) -> str | None:
     return line or None
 
 
+def _entries(data: dict[str, Any], key: str) -> list[tuple[str, dict[str, Any]]]:
+    """The named mappings of a list of the manifest, without repeated or invalid names."""
+    raw_list = data.get(key)
+    entries: dict[str, dict[str, Any]] = {}
+    for raw in raw_list if isinstance(raw_list, list) else []:
+        name = raw.get("nombre") if isinstance(raw, dict) else None
+        if isinstance(name, str) and NAME_RE.match(name):
+            entries.setdefault(name, raw)
+    return list(entries.items())
+
+
+def _notice(raw: dict[str, Any]) -> str | None:
+    value = raw.get("aviso")
+    return value.strip()[:MAX_NOTICE_CHARS] or None if isinstance(value, str) else None
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MAX_NUMBER
+
+
+def _parse_arguments(raw: Any, views: set[str]) -> list[dict[str, Any]]:
+    """The closed arguments of an order; ValueError with the reason if any is not valid."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) > MAX_ORDER_ARGUMENTS:
+        raise ValueError(f"arguments must be a list of at most {MAX_ORDER_ARGUMENTS}")
+    arguments: list[dict[str, Any]] = []
+    for item in raw:
+        name = item.get("nombre") if isinstance(item, dict) else None
+        if not isinstance(name, str) or not NAME_RE.match(name) or name in {a["name"] for a in arguments}:
+            raise ValueError("argument without a valid and unique name")
+        argument = {"name": name, "description": str(item.get("descripcion") or "")}
+        kind = item.get("tipo")
+        if kind == "fila":
+            if item.get("vista") not in views:
+                raise ValueError(f"argument {name!r} needs a declared view, got {item.get('vista')!r}")
+            argument.update(type="row", view=item["vista"])
+        elif kind == "opcion":
+            values = item.get("valores")
+            if (
+                not isinstance(values, list)
+                or not 1 <= len(values) <= MAX_OPTIONS
+                or not all(isinstance(value, str) and VALUE_RE.fullmatch(value) for value in values)
+            ):
+                raise ValueError(f"argument {name!r} needs a list of valid text values")
+            argument.update(type="option", values=list(values))
+        elif kind == "numero":
+            low, high = item.get("minimo"), item.get("maximo")
+            if not _is_number(low) or not _is_number(high) or low > high:
+                raise ValueError(f"argument {name!r} needs an integer range from 0 to {MAX_NUMBER}")
+            argument.update(type="number", minimum=low, maximum=high)
+        else:
+            raise ValueError(f"argument {name!r} has an unknown type {kind!r}")
+        arguments.append(argument)
+    return arguments
+
+
+def _parse_views(data: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {"name": name, "description": str(raw.get("descripcion") or "")}
+        for name, raw in _entries(data, "vistas")
+    ]
+
+
+def _parse_services(tool: str, data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Permanent services: only their state is read. ``unidad`` is the old name of ``servicio``."""
+    services: list[dict[str, Any]] = []
+    for name, raw in _entries(data, "servicios"):
+        unit = raw.get("servicio", raw.get("unidad"))
+        expected = (f"{tool}-{name}.service", f"{tool}.service")
+        valid = unit in expected
+        services.append(
+            {
+                "name": name,
+                "description": str(raw.get("descripcion") or ""),
+                "service_unit": unit if valid else None,
+                "valid": valid,
+                "error": None if valid else f"service must be {expected[0]!r} or {expected[1]!r}, got {unit!r}",
+            }
+        )
+    return services
+
+
+def _parse_orders(tool: str, data: dict[str, Any], tasks: list[dict[str, Any]],
+                  views: list[dict[str, Any]], services: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Orders that can be requested. Without an explicit ``modifica`` an order is only for the console."""
+    task_names = {task["name"] for task in tasks}
+    service_units = {service["service_unit"] for service in services}
+    declared = _entries(data, "ordenes")
+    taken = task_names | {f"{name}{SIMULATION_SUFFIX}" for name in task_names}
+    orders: list[dict[str, Any]] = []
+    for name, raw in declared:
+        if "modifica" not in raw:
+            continue
+        order: dict[str, Any] = {
+            "name": name,
+            "description": str(raw.get("descripcion") or ""),
+            "modifies": raw.get("modifica") is not False,
+            "simulation": _simulation_mode(raw.get("simulable")),
+            "simulate_first": raw.get("simular_antes") is True,
+            "notice": _notice(raw),
+            "max_duration": str(raw.get("duracion_max") or DEFAULT_ORDER_DURATION),
+            "arguments": [],
+            "valid": True,
+            "error": None,
+        }
+        try:
+            if name.endswith(SIMULATION_SUFFIX) or taken & {name, f"{name}{SIMULATION_SUFFIX}"}:
+                raise ValueError("an order cannot be named like a task or its simulation")
+            if service_units & {f"{tool}-{name}.service", simulation_unit(tool, name)}:
+                raise ValueError("an order cannot use the unit of a permanent service")
+            if order["simulate_first"] and order["simulation"] == "none":
+                raise ValueError("simular_antes needs an order that can be simulated")
+            if not DURATION_RE.fullmatch(order["max_duration"]):
+                raise ValueError(f"invalid duracion_max {order['max_duration']!r}")
+            order["arguments"] = _parse_arguments(raw.get("argumentos"), {view["name"] for view in views})
+        except ValueError as exc:
+            order.update(valid=False, error=str(exc))
+        orders.append(order)
+    return orders
+
+
 def parse_manifest(tool: str, manifest_path: Path) -> dict[str, Any]:
     """Return the normalised description of a tool, raising HelperError if unusable."""
     stat = manifest_path.stat()
@@ -276,6 +434,8 @@ def parse_manifest(tool: str, manifest_path: Path) -> dict[str, Any]:
             "description": str(raw.get("descripcion") or ""),
             "modifies": bool(raw.get("modifica", True)),
             "simulation": _simulation_mode(raw.get("simulable")),
+            "simulate_first": raw.get("simular_antes") is True,
+            "notice": _notice(raw),
             "max_duration": str(raw["duracion_max"]) if raw.get("duracion_max") else None,
             "service_unit": None,
             "timer_unit": None,
@@ -296,8 +456,13 @@ def parse_manifest(tool: str, manifest_path: Path) -> dict[str, Any]:
                 task["error"] = f"timer must be {expected_timer!r}, got {timer!r}"
             else:
                 task["timer_unit"] = expected_timer
+        if task["simulate_first"] and task["simulation"] == "none":
+            task["valid"] = False
+            task["error"] = "simular_antes needs a task that can be simulated"
         tasks.append(task)
 
+    views = _parse_views(data)
+    services = _parse_services(tool, data)
     return {
         "name": tool,
         "description": str(data.get("descripcion") or ""),
@@ -306,6 +471,9 @@ def parse_manifest(tool: str, manifest_path: Path) -> dict[str, Any]:
         "root": str(root),
         "manifest": str(manifest_path),
         "tasks": tasks,
+        "views": views,
+        "orders": _parse_orders(tool, data, tasks, views, services),
+        "services": services,
     }
 
 
@@ -332,6 +500,44 @@ def find_task(tool_info: dict[str, Any], task: str) -> dict[str, Any]:
                 raise HelperError("task_invalid", item["error"] or "task is not valid")
             return item
     raise HelperError("task_not_found", f"task {task!r} not declared by {tool_info['name']!r}")
+
+
+def find_order(tool_info: dict[str, Any], order: str) -> dict[str, Any]:
+    if not NAME_RE.match(order):
+        raise HelperError("invalid_argument", "invalid order name")
+    for item in tool_info["orders"]:
+        if item["name"] == order:
+            if not item["valid"]:
+                raise HelperError("order_invalid", item["error"] or "order is not valid")
+            return item
+    raise HelperError("order_not_found", f"order {order!r} not declared by {tool_info['name']!r}")
+
+
+# -------------------------------------------------------------------------- security
+
+
+def _check_root_only(path: Path, st: os.stat_result) -> None:
+    if st.st_uid != TRUSTED_UID:
+        raise HelperError("insecure", f"{path} is not owned by root")
+    if st.st_mode & 0o022:
+        raise HelperError("insecure", f"{path} is writable by group or others")
+
+
+def check_trusted_file(path: Path) -> None:
+    """A regular file that only root can change, and so every directory above it. No symbolic links."""
+    current, is_file = path, True
+    while True:
+        try:
+            st = os.lstat(current)
+        except OSError as exc:
+            raise HelperError("insecure", f"cannot inspect {current}: {exc}") from exc
+        if not (stat.S_ISREG(st.st_mode) if is_file else stat.S_ISDIR(st.st_mode)):
+            kind = "regular file" if is_file else "real directory"
+            raise HelperError("insecure", f"{current} is not a {kind}")
+        _check_root_only(current, st)
+        if current in (PARENTS_STOP, current.parent):
+            return
+        current, is_file = current.parent, False
 
 
 # -------------------------------------------------------------------------- systemd
@@ -441,6 +647,10 @@ def timer_view(unit: str, props: dict[str, str]) -> dict[str, Any]:
     }
 
 
+def order_unit(tool: str, order: str) -> str:
+    return f"{tool}-{order}.service"
+
+
 def simulation_unit(tool: str, task: str) -> str:
     return f"{tool}-{task}{SIMULATION_SUFFIX}.service"
 
@@ -462,6 +672,59 @@ def read_task_state(tool: str, task: str) -> tuple[Any | None, str | None]:
         return None, None
     except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         return None, f"cannot read state: {exc}"
+
+
+# ------------------------------------------------------------------------- views
+
+
+def _read_view_bytes(tool: str, view: str) -> tuple[bytes, float]:
+    """Open every step without following links, so a tool cannot point its view at another file."""
+    directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    descriptors: list[int] = []
+    try:
+        descriptors.append(os.open(STATE_ROOT / tool, directory))
+        descriptors.append(os.open(VIEWS_DIR, directory, dir_fd=descriptors[-1]))
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+        descriptors.append(os.open(f"{view}.json", flags, dir_fd=descriptors[-1]))
+        st = os.fstat(descriptors[-1])
+        if not stat.S_ISREG(st.st_mode):
+            raise HelperError("view_invalid", f"view {view!r} of {tool!r} is not a regular file")
+        chunks: list[bytes] = []
+        size = 0
+        while size <= MAX_VIEW_BYTES:
+            chunk = os.read(descriptors[-1], MAX_VIEW_BYTES + 1 - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+        if size > MAX_VIEW_BYTES:
+            raise HelperError("view_too_large", f"view {view!r} of {tool!r} exceeds {MAX_VIEW_BYTES} bytes")
+        return b"".join(chunks), st.st_mtime
+    except FileNotFoundError as exc:
+        raise HelperError("view_not_ready", f"{tool!r} has not written the view {view!r} yet") from exc
+    except OSError as exc:
+        raise HelperError("view_invalid", f"cannot read view {view!r} of {tool!r}: {exc.strerror}") from exc
+    finally:
+        for descriptor in descriptors:
+            os.close(descriptor)
+
+
+def read_view(tool_info: dict[str, Any], view: str) -> tuple[dict[str, Any], str]:
+    tool = tool_info["name"]
+    if not NAME_RE.match(view):
+        raise HelperError("invalid_argument", "invalid view name")
+    if view not in {item["name"] for item in tool_info["views"]}:
+        raise HelperError("view_not_found", f"view {view!r} not declared by {tool!r}")
+    raw, modified = _read_view_bytes(tool, view)
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError) as exc:
+        raise HelperError("view_invalid", f"view {view!r} of {tool!r} is not valid JSON") from exc
+    if not isinstance(data, dict) or data.get("formato") not in SUPPORTED_VIEW_FORMATS:
+        raise HelperError("view_invalid", f"view {view!r} of {tool!r} has an unsupported format")
+    if not isinstance(data.get("filas"), list):
+        raise HelperError("view_invalid", f"view {view!r} of {tool!r} has no list of rows")
+    return data, datetime.fromtimestamp(int(modified), timezone.utc).isoformat()
 
 
 # ------------------------------------------------------------------------- verbs
@@ -492,6 +755,10 @@ def inventory(policy: Policy, only_tool: str | None = None) -> dict[str, Any]:
 
     units: list[str] = []
     for tool in tools:
+        units.extend(service["service_unit"] for service in tool["services"] if service["valid"])
+        for order in tool["orders"]:
+            if order["valid"]:
+                units.extend([order_unit(tool["name"], order["name"]), simulation_unit(tool["name"], order["name"])])
         for task in tool["tasks"]:
             if not task["valid"]:
                 continue
@@ -526,6 +793,18 @@ def inventory(policy: Policy, only_tool: str | None = None) -> dict[str, Any]:
             result = state.get("resultado") if isinstance(state, dict) else None
             if service_props.get("ActiveState") == "failed" or result == "fallo":
                 totals["failed"] += 1
+        for order in tool["orders"]:
+            order["allowed"] = order["valid"] and policy.order_allowed(tool["name"], order["name"])
+            order["state"], order["state_error"] = read_task_state(tool["name"], order["name"])
+            order["running"] = order["valid"] and _is_running(
+                properties.get(order_unit(tool["name"], order["name"]))
+            )
+            order["simulation_running"] = order["valid"] and _is_running(
+                properties.get(simulation_unit(tool["name"], order["name"]))
+            )
+        for service in tool["services"]:
+            unit = service.pop("service_unit")
+            service["service"] = service_view(unit, properties.get(unit, {})) if unit else None
 
     return {
         "ok": True,
@@ -706,6 +985,100 @@ def action_logs(policy: Policy, tool: str, task_name: str, lines_arg: str) -> di
     }
 
 
+def action_view(policy: Policy, tool: str, view: str) -> dict[str, Any]:
+    if not policy.module_enabled and not policy.actuator_enabled:
+        raise HelperError("disabled", "tools module is disabled in the configuration")
+    data, modified = read_view(load_tool(policy, tool), view)
+    return {"ok": True, "view": view, "modified_at": modified, "data": data}
+
+
+def resolve_arguments(tool_info: dict[str, Any], order: dict[str, Any], pairs: list[str]) -> list[str]:
+    """Check ``name=value`` pairs against the declared arguments; the values, in the declared order."""
+    given: dict[str, str] = {}
+    for pair in pairs:
+        name, separator, value = pair.partition("=")
+        if not separator or name in given:
+            raise HelperError("invalid_argument", "arguments must be <name>=<value>, once each")
+        given[name] = value
+    expected = [argument["name"] for argument in order["arguments"]]
+    if set(given) != set(expected):
+        raise HelperError(
+            "invalid_argument", f"order {order['name']!r} takes exactly: {', '.join(expected) or 'no arguments'}"
+        )
+    values: list[str] = []
+    for argument in order["arguments"]:
+        name, value = argument["name"], given[argument["name"]]
+        if not VALUE_RE.fullmatch(value):
+            raise HelperError("invalid_argument", f"argument {name!r} has characters that are not allowed")
+        if argument["type"] == "option":
+            valid = value in argument["values"]
+        elif argument["type"] == "number":
+            valid = (
+                re.fullmatch(r"0|[1-9][0-9]{0,8}", value) is not None
+                and argument["minimum"] <= int(value) <= argument["maximum"]
+            )
+        else:
+            rows, _ = read_view(tool_info, argument["view"])
+            valid = any(
+                isinstance(row, dict)
+                and row.get("id") == value
+                and isinstance(row.get("ordenes"), list)
+                and order["name"] in row["ordenes"]
+                for row in rows["filas"]
+            )
+        if not valid:
+            raise HelperError("argument_not_allowed", f"argument {name!r} does not admit that value")
+        values.append(value)
+    return values
+
+
+def action_order(policy: Policy, tool: str, order_name: str, pairs: list[str], simulate: bool) -> dict[str, Any]:
+    if not policy.actuator_enabled:
+        raise HelperError("disabled", "tools actuator is disabled in the configuration")
+    tool_info = load_tool(policy, tool)
+    order = find_order(tool_info, order_name)
+    if not policy.order_allowed(tool, order_name):
+        raise HelperError("action_not_allowed", f"order {order_name!r} of {tool!r} is not allowed")
+    if simulate and order["simulation"] == "none":
+        raise HelperError("not_simulable", f"order {order_name!r} of {tool!r} cannot be simulated")
+    executable = Path(tool_info["root"]) / "bin" / tool
+    check_trusted_file(Path(tool_info["manifest"]))
+    check_trusted_file(executable)
+    values = resolve_arguments(tool_info, order, pairs)
+
+    units = [order_unit(tool, order_name), simulation_unit(tool, order_name)]
+    properties = show_units(units)
+    if any(_is_running(properties.get(unit)) for unit in units):
+        raise HelperError("busy", f"order {order_name!r} of {tool!r} is already running")
+    unit = units[1] if simulate else units[0]
+    command = [
+        _binary("systemd-run"),
+        "--no-block",
+        "--collect",
+        "--quiet",
+        f"--unit={unit}",
+        f"--description={tool}: {order_name}{' (simulation)' if simulate else ''} requested through ha4linux",
+        "--property=Type=oneshot",
+        f"--property=SuccessExitStatus={SUCCESS_EXIT_STATUS}",
+        "--property=Nice=10",
+        f"--property=TimeoutStartSec={order['max_duration']}",
+        "--",
+        str(executable),
+        order_name,
+        *values,
+    ]
+    if simulate:
+        command.append("--simular")
+    _checked(run_command(command), "systemd-run")
+    return {
+        "ok": True,
+        "unit": unit,
+        "simulated": simulate,
+        "arguments": dict(zip((argument["name"] for argument in order["arguments"]), values)),
+        "requested_at": _utc_now(),
+    }
+
+
 def dispatch(argv: list[str], policy: Policy) -> dict[str, Any]:
     if not argv or argv[0] not in VERBS:
         raise HelperError("invalid_argument", f"verb must be one of: {', '.join(VERBS)}")
@@ -720,6 +1093,14 @@ def dispatch(argv: list[str], policy: Policy) -> dict[str, Any]:
         if len(args) != 3:
             raise HelperError("invalid_argument", "usage: logs <tool> <task> <lines>")
         return action_logs(policy, args[0], args[1], args[2])
+    if verb == "view":
+        if len(args) != 2:
+            raise HelperError("invalid_argument", "usage: view <tool> <view>")
+        return action_view(policy, args[0], args[1])
+    if verb in {"order", "simulate-order"}:
+        if not 2 <= len(args) <= 2 + MAX_ORDER_ARGUMENTS:
+            raise HelperError("invalid_argument", f"usage: {verb} <tool> <order> [<name>=<value> ...]")
+        return action_order(policy, args[0], args[1], args[2:], simulate=(verb == "simulate-order"))
     if len(args) != 2:
         raise HelperError("invalid_argument", f"usage: {verb} <tool> <task>")
     tool, task = args
